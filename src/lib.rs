@@ -1,0 +1,26 @@
+//! Suyori Kubernetes Operator (`suyori-operator`, licensed `Apache-2.0`).
+//!
+//! Compiles namespaced `suyori.io/v1alpha1` Custom Resource Definitions
+//! ([`crds::SuyoriInstance`], [`crds::SuyoriPlugin`], [`crds::SuyoriSmartView`], and
+//! [`crds::SuyoriShelfLayout`]) into Draft 2020-12 JSON Schema–validated Suyori v1 YAML
+//! documents and hardened Kubernetes resources (`ConfigMap`, nonroot distroless `Deployment`,
+//! separate public/ops `Service`s, and port-isolating `NetworkPolicy`).
+
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
+pub mod compiler;
+pub mod crds;
+pub mod error;
+pub mod reconciler;
+pub mod schema;
+
+pub use compiler::{CompiledResources, compile_instance};
+pub use crds::{
+    SuyoriInstance, SuyoriInstanceSpec, SuyoriInstanceStatus, SuyoriPlugin, SuyoriPluginSpec,
+    SuyoriShelfLayout, SuyoriShelfLayoutSpec, SuyoriSmartView, SuyoriSmartViewSpec, all_crds,
+    render_crds_yaml,
+};
+pub use error::OperatorError;
+pub use reconciler::{ReconcileContext, run_controller};
+pub use schema::{SchemaKind, validate_json_value, validate_yaml_document};
