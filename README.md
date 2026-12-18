@@ -1,5 +1,7 @@
 # Suyori Kubernetes Operator
 
+> **Status:** Pre-alpha Kubernetes operator — paused pending Milestone 1. CRD definitions and YAML compiler are unit-tested, while the live controller lacks finalizers, leader election, health/metrics endpoints, RBAC manifests, and real Kubernetes API integration tests. See [issue #1](https://github.com/suyori-project/operator/issues/1) and the [Suyori Roadmap](https://github.com/orgs/suyori-project/projects/1).
+
 Declarative Kubernetes operator (`suyori-operator`) for [Suyori](https://github.com/suyori-project), licensed under `Apache-2.0`.
 
 `suyori-operator` compiles namespaced `suyori.io/v1alpha1` Custom Resources into Draft 2020-12 JSON Schema–validated Suyori v1 YAML configurations and reconciles hardened Kubernetes workloads using Server-Side Apply.
