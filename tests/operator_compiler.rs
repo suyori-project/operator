@@ -136,7 +136,7 @@ fn sample_ha_instance() -> SuyoriInstance {
         "prod",
         SuyoriInstanceSpec {
             replicas: 3,
-            image: "ghcr.io/suyori-project/core:0.1.0".to_owned(),
+            image: suyori_operator::crds::DEFAULT_CORE_IMAGE.to_owned(),
             ha_mode: true,
             hot_reload: Some(true),
             otel_endpoint: Some("http://otel-collector.monitoring.svc:4317".to_owned()),
