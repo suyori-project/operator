@@ -64,6 +64,10 @@ pub enum SmartViewBuiltin {
     NextUp,
     /// Sequels whose prequel is completed and not yet in the library.
     MissedSequels,
+    /// Alternate spelling of `missed_sequels` preserved when rendering the bundle.
+    SequelsMissed,
+    /// Library entries marked as planned for viewing.
+    PlanToWatch,
 }
 
 /// Deduplication key for SmartView query results.

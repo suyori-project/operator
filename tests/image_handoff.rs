@@ -1,8 +1,10 @@
-//! Image selection must agree across Kubernetes defaulting, Serde and the Deployment.
+//! The operator must preserve API defaults and schema values in rendered resources.
 
 use serde_json::{Value, json};
 use suyori_operator::crds::{DEFAULT_CORE_IMAGE, all_crds};
-use suyori_operator::{SchemaKind, SuyoriInstance, compile_instance, validate_json_value};
+use suyori_operator::{
+    SchemaKind, SuyoriInstance, SuyoriSmartView, compile_instance, validate_json_value,
+};
 
 fn resource() -> Value {
     json!({
@@ -82,5 +84,44 @@ fn embedded_schema_checks_optional_prewarm_threshold() {
             valid,
             "threshold {percent}"
         );
+    }
+}
+
+#[test]
+fn smart_view_builtins_match_the_contract_and_round_trip_through_the_config_map() {
+    let schema: Value = serde_json::from_str(SchemaKind::SmartViewBundle.raw_schema())
+        .expect("embedded SmartView schema");
+    let names = schema["properties"]["views"]["items"]["properties"]["builtin"]["enum"]
+        .as_array()
+        .expect("contract builtins");
+    let crd = all_crds()
+        .into_iter()
+        .find(|crd| crd.spec.names.kind == "SuyoriSmartView")
+        .expect("SmartView CRD");
+    let crd = serde_json::to_value(crd).expect("serializable CRD");
+    let properties = &crd["spec"]["versions"][0]["schema"]["openAPIV3Schema"]["properties"];
+    let declared = &properties["spec"]["properties"]["views"]["items"]["properties"]["builtin"];
+    let builtins = declared["enum"].as_array().expect("CRD builtins");
+    assert_eq!(builtins.len(), names.len());
+
+    let instance: SuyoriInstance = serde_json::from_value(resource()).expect("valid instance");
+    for name in names {
+        assert!(builtins.contains(name), "CRD is missing builtin {name}");
+        let definition = json!({
+            "id": "watch_list", "title": "Watch list", "domain": "mixed",
+            "uses": ["home"], "builtin": name
+        });
+        let view: SuyoriSmartView = serde_json::from_value(json!({
+            "apiVersion": "suyori.io/v1alpha1",
+            "kind": "SuyoriSmartView",
+            "metadata": {"name": "home", "namespace": "suyori"},
+            "spec": {"instance_ref": "example", "views": [definition]}
+        }))
+        .expect("CRD must accept every contract builtin");
+        let resources = compile_instance(&instance, &[], &[view], &[]).expect("valid view");
+        let data = resources.config_map.data.expect("ConfigMap data");
+        let bundle: Value =
+            serde_norway::from_str(&data["smart-views.yaml"]).expect("SmartView bundle");
+        assert_eq!(bundle["views"][0], definition);
     }
 }
