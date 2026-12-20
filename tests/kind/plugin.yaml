@@ -1,0 +1,12 @@
+apiVersion: suyori.io/v1alpha1
+kind: SuyoriPlugin
+metadata:
+  name: notifications
+spec:
+  instance_ref: example
+  plugin_id: notifications
+  categories: [notifications]
+  enabled: false
+  endpoint: https://plugin.example.test
+  secret_files:
+    signing_key: file:///run/secrets/notification-config/signing-key

@@ -12,7 +12,8 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use suyori_operator::{OperatorError, render_crds_yaml, run_controller};
+use std::{net::SocketAddr, sync::Arc};
+use suyori_operator::{OperatorError, monitoring, render_crds_yaml, supervise};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -31,9 +32,15 @@ enum Command {
     Crds,
     /// Connect to Kubernetes and run the Suyori operator controller loop.
     Run {
-        /// Restrict watches to a single namespace (defaults to all namespaces).
+        /// Watch only this namespace, defaulting to the client namespace.
         #[arg(long, env = "SUYORI_OPERATOR_NAMESPACE")]
         namespace: Option<String>,
+        /// Management listener for health, readiness and metrics.
+        #[arg(long, env = "SUYORI_OPERATOR_LISTEN", default_value = "0.0.0.0:8081")]
+        listen: SocketAddr,
+        /// Pod name used as a prefix for the per-process election identity.
+        #[arg(long, env = "SUYORI_OPERATOR_POD", default_value = "operator")]
+        pod: String,
     },
 }
 
@@ -49,12 +56,16 @@ async fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
-        Command::Run { namespace } => {
+        Command::Run {
+            namespace,
+            listen,
+            pod,
+        } => {
             init_tracing();
-            match run_operator(namespace.as_deref()).await {
+            match run_operator(namespace.as_deref(), listen, &pod).await {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(err) => {
-                    tracing::error!(error = %err, "suyori-operator exited with error");
+                    tracing::error!(kind=?std::mem::discriminant(&err),"operator startup or runtime error");
                     ExitCode::FAILURE
                 }
             }
@@ -73,20 +84,30 @@ fn run_crds() -> Result<(), OperatorError> {
     Ok(())
 }
 
-async fn run_operator(namespace: Option<&str>) -> Result<(), OperatorError> {
+async fn run_operator(
+    namespace: Option<&str>,
+    listen: SocketAddr,
+    pod: &str,
+) -> Result<(), OperatorError> {
     let client = kube::Client::try_default().await?;
-    tracing::info!(
-        namespace = namespace.unwrap_or("*"),
-        "starting suyori-operator controller loop"
-    );
-    run_controller(client, namespace, wait_for_shutdown_signal()).await;
-    tracing::info!("suyori-operator stopped cleanly");
-    Ok(())
+    let namespace = namespace
+        .unwrap_or_else(|| client.default_namespace())
+        .to_owned();
+    let listener = tokio::net::TcpListener::bind(listen)
+        .await
+        .map_err(|_| OperatorError::Runtime)?;
+    let monitor = Arc::new(monitoring::Monitor::default());
+    let server = axum::serve(listener, monitoring::router(monitor.clone()));
+    tracing::info!(namespace, %listen, "starting Suyori operator");
+    tokio::select! {
+        _=server=>Err(OperatorError::Runtime),
+        result=supervise(client,&namespace,pod,monitor,wait_for_shutdown_signal())=>result
+    }
 }
 
 fn init_tracing() {
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    // Do not enable HTTP body, authentication, or kube client traces.
+    let filter = tracing_subscriber::EnvFilter::new("off,suyori_operator=info");
     tracing_subscriber::fmt()
         .with_env_filter(filter)
         .json()

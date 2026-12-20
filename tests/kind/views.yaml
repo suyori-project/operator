@@ -1,0 +1,29 @@
+apiVersion: suyori.io/v1alpha1
+kind: SuyoriSmartView
+metadata:
+  name: watched
+spec:
+  instance_ref: example
+  views:
+    - id: continue_watching
+      title: Continue watching
+      domain: mixed
+      uses: [home]
+      builtin: continue_watching
+---
+apiVersion: suyori.io/v1alpha1
+kind: SuyoriShelfLayout
+metadata:
+  name: home
+spec:
+  instance_ref: example
+  policy:
+    allow_profile_overrides: true
+  layouts:
+    - placement: home
+      shelves:
+        - id: recently_played
+          title: Recently played
+          source:
+            smart_view_ref: continue_watching
+          max_items: 10

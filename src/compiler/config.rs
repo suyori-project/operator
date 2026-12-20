@@ -1,0 +1,246 @@
+//! Public ServerConfig projection and topology checks.
+
+use super::{POSTGRES_SECRET_MOUNT_PATH, SECURITY_SECRET_MOUNT_PATH};
+use crate::OperatorError;
+use crate::crds::{
+    CircuitBreakerSpec, DeliveryPolicySpec, IdentitySpec, InfraBackendKind, InfrastructureSpec,
+    LibrarySyncSpec, MetadataSpec, OutboxQueueBackend, PluginCategory, PluginOpaqueConfig,
+    PostgresTlsMode, RankingProfileSpec, SuyoriInstance, SuyoriPlugin,
+};
+use crate::schema::{SchemaKind, validate_json_value, validate_yaml_document};
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Debug, Serialize)]
+struct CompiledServerConfig<'a> {
+    #[serde(rename = "apiVersion")]
+    api_version: &'static str,
+    kind: &'static str,
+    server: CompiledServerSection<'a>,
+    database: CompiledDatabaseSection,
+    security: CompiledSecuritySection,
+    infrastructure: &'a InfrastructureSpec,
+    plugins: Vec<CompiledPluginEntry<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    identity: Option<&'a IdentitySpec>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    metadata: Option<&'a MetadataSpec>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    library_sync: Option<&'a LibrarySyncSpec>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    ranking_profiles: &'a BTreeMap<String, RankingProfileSpec>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    delivery_policies: &'a BTreeMap<String, DeliveryPolicySpec>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    presentation: Option<CompiledPresentationSection>,
+}
+
+#[derive(Debug, Serialize)]
+struct CompiledServerSection<'a> {
+    public_listen: String,
+    ops_listen: String,
+    ha_mode: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hot_reload: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    otel_endpoint: Option<&'a str>,
+}
+
+#[derive(Debug, Serialize)]
+struct CompiledDatabaseSection {
+    postgres: CompiledPostgresSection,
+}
+
+#[derive(Debug, Serialize)]
+struct CompiledPostgresSection {
+    dsn_file: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_connections: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tls_mode: Option<PostgresTlsMode>,
+}
+
+#[derive(Debug, Serialize)]
+struct CompiledSecuritySection {
+    token_encryption_key_file: String,
+    session_signing_key_file: String,
+}
+
+#[derive(Debug, Serialize)]
+struct CompiledPluginEntry<'a> {
+    id: &'a str,
+    endpoint: &'a str,
+    categories: &'a [PluginCategory],
+    enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    timeout_ms: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_concurrency: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    circuit_breaker: Option<&'a CircuitBreakerSpec>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    secret_files: &'a BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    config: Option<&'a PluginOpaqueConfig>,
+}
+
+#[derive(Debug, Serialize)]
+struct CompiledPresentationSection {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    smart_view_files: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    shelf_files: Vec<String>,
+}
+
+pub(super) fn compile_server_config(
+    instance: &SuyoriInstance,
+    plugins: &[&SuyoriPlugin],
+    has_smart_views: bool,
+    has_shelves: bool,
+) -> Result<String, OperatorError> {
+    let mut violations = Vec::new();
+    check_ha_and_topology(instance, &mut violations);
+    check_unique_plugin_ids(plugins, &mut violations);
+    if !violations.is_empty() {
+        violations.sort();
+        return Err(OperatorError::HaTopologyViolation { violations });
+    }
+
+    let presentation = if has_smart_views || has_shelves {
+        Some(CompiledPresentationSection {
+            smart_view_files: if has_smart_views {
+                vec!["./smart-views.yaml".to_owned()]
+            } else {
+                Vec::new()
+            },
+            shelf_files: if has_shelves {
+                vec!["./shelves.yaml".to_owned()]
+            } else {
+                Vec::new()
+            },
+        })
+    } else {
+        None
+    };
+
+    let compiled_plugins = plugins
+        .iter()
+        .map(|plugin| CompiledPluginEntry {
+            id: &plugin.spec.plugin_id,
+            endpoint: &plugin.spec.endpoint,
+            categories: &plugin.spec.categories,
+            enabled: plugin.spec.enabled,
+            timeout_ms: plugin.spec.timeout_ms,
+            max_concurrency: plugin.spec.max_concurrency,
+            circuit_breaker: plugin.spec.circuit_breaker.as_ref(),
+            secret_files: &plugin.spec.secret_files,
+            config: plugin.spec.config.as_ref(),
+        })
+        .collect();
+
+    let server_cfg = CompiledServerConfig {
+        api_version: "suyori.io/v1",
+        kind: "ServerConfig",
+        server: CompiledServerSection {
+            public_listen: format!("0.0.0.0:{}", instance.spec.public_port),
+            ops_listen: format!("0.0.0.0:{}", instance.spec.ops_port),
+            ha_mode: instance.spec.ha_mode,
+            hot_reload: instance.spec.hot_reload,
+            otel_endpoint: instance.spec.otel_endpoint.as_deref(),
+        },
+        database: CompiledDatabaseSection {
+            postgres: CompiledPostgresSection {
+                dsn_file: format!(
+                    "file://{POSTGRES_SECRET_MOUNT_PATH}/{}",
+                    instance.spec.postgres_secret_ref.dsn_key
+                ),
+                max_connections: instance.spec.postgres_secret_ref.max_connections,
+                tls_mode: instance.spec.postgres_secret_ref.tls_mode,
+            },
+        },
+        security: CompiledSecuritySection {
+            token_encryption_key_file: format!(
+                "file://{SECURITY_SECRET_MOUNT_PATH}/{}",
+                instance.spec.security_secret_ref.token_encryption_key
+            ),
+            session_signing_key_file: format!(
+                "file://{SECURITY_SECRET_MOUNT_PATH}/{}",
+                instance.spec.security_secret_ref.session_signing_key
+            ),
+        },
+        infrastructure: &instance.spec.infrastructure,
+        plugins: compiled_plugins,
+        identity: instance.spec.identity.as_ref(),
+        metadata: instance.spec.metadata.as_ref(),
+        library_sync: instance.spec.library_sync.as_ref(),
+        ranking_profiles: &instance.spec.ranking_profiles,
+        delivery_policies: &instance.spec.delivery_policies,
+        presentation,
+    };
+
+    let json_value = serde_json::to_value(&server_cfg)?;
+    validate_json_value(SchemaKind::ServerConfig, &json_value)?;
+
+    let yaml = serde_norway::to_string(&server_cfg)?;
+    validate_yaml_document(SchemaKind::ServerConfig, &yaml)?;
+    Ok(yaml)
+}
+
+fn check_ha_and_topology(instance: &SuyoriInstance, violations: &mut Vec<String>) {
+    let infra = &instance.spec.infrastructure;
+    let backends = [
+        ("event_bus", &infra.event_bus),
+        ("distributed_cache", &infra.distributed_cache),
+        ("presence_store", &infra.presence_store),
+        ("lease_coordinator", &infra.lease_coordinator),
+    ];
+
+    if instance.spec.ha_mode {
+        for (subsystem, spec) in backends {
+            if spec.backend == InfraBackendKind::InMemory {
+                violations.push(format!(
+                    "ha-topology: ha_mode=true rejects 'in_memory' backend for infrastructure.{subsystem}"
+                ));
+            }
+        }
+    }
+
+    for (subsystem, spec) in backends {
+        if spec.backend.requires_endpoint()
+            && spec
+                .endpoint
+                .as_deref()
+                .is_none_or(|ep| ep.trim().is_empty())
+        {
+            violations.push(format!(
+                "ha-topology: infrastructure.{subsystem} backend '{}' requires a non-empty 'endpoint'",
+                spec.backend.as_str()
+            ));
+        }
+    }
+
+    if infra.outbox_queue.backend == OutboxQueueBackend::Nats
+        && infra
+            .outbox_queue
+            .endpoint
+            .as_deref()
+            .is_none_or(|ep| ep.trim().is_empty())
+    {
+        violations.push(
+            "ha-topology: infrastructure.outbox_queue backend 'nats' requires a non-empty 'endpoint'"
+                .to_owned(),
+        );
+    }
+}
+
+fn check_unique_plugin_ids(plugins: &[&SuyoriPlugin], violations: &mut Vec<String>) {
+    let mut seen = BTreeSet::new();
+    for plugin in plugins {
+        if !seen.insert(plugin.spec.plugin_id.as_str()) {
+            violations.push(format!(
+                "semantic: duplicate plugin_id '{}'",
+                plugin.spec.plugin_id
+            ));
+        }
+    }
+}

@@ -1,0 +1,50 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: suyori-operator
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: suyori-operator
+rules:
+  - apiGroups: ["suyori.io"]
+    resources: ["suyoriinstances"]
+    verbs: ["get", "list", "watch", "patch"]
+  - apiGroups: ["suyori.io"]
+    resources: ["suyoriinstances/status"]
+    verbs: ["patch"]
+  - apiGroups: ["suyori.io"]
+    resources: ["suyoriinstances/finalizers"]
+    verbs: ["update"]
+  - apiGroups: ["suyori.io"]
+    resources: ["suyoriplugins", "suyorismartviews", "suyorishelflayouts"]
+    verbs: ["list", "watch"]
+  - apiGroups: [""]
+    resources: ["configmaps", "services"]
+    verbs: ["get", "list", "watch", "create", "patch", "delete"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "watch", "create", "patch", "delete"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["get", "list", "watch", "create", "patch", "delete"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["create"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    resourceNames: ["suyori-operator"]
+    verbs: ["get", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: suyori-operator
+subjects:
+  - kind: ServiceAccount
+    name: suyori-operator
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: suyori-operator

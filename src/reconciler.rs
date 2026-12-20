@@ -1,26 +1,35 @@
-//! Kubernetes controller and Server-Side Apply reconciler for [`SuyoriInstance`] resources.
+//! Namespaced, owner-guarded Server-Side Apply for Suyori API objects.
 
-use std::future::Future;
-use std::sync::Arc;
-use std::time::Duration;
+mod managed;
+mod status;
 
 use futures::StreamExt;
-use k8s_openapi::api::apps::v1::Deployment;
-use k8s_openapi::api::core::v1::{ConfigMap, Service};
-use k8s_openapi::api::networking::v1::NetworkPolicy;
-use kube::api::{Api, ListParams, Patch, PatchParams};
-use kube::runtime::controller::{Action, Controller};
-use kube::runtime::reflector::ObjectRef;
-use kube::runtime::watcher;
-use kube::{Client, Resource, ResourceExt};
-use serde_json::json;
-
-use crate::OperatorError;
-use crate::compiler::{CompiledResources, compile_instance};
-use crate::crds::{
-    InstancePhase, SuyoriInstance, SuyoriInstanceStatus, SuyoriPlugin, SuyoriShelfLayout,
-    SuyoriSmartView,
+use k8s_openapi::api::{
+    apps::v1::Deployment,
+    core::v1::{ConfigMap, Service},
+    networking::v1::NetworkPolicy,
 };
+use kube::api::{Api, ListParams, Patch, PatchParams};
+use kube::runtime::{
+    controller::{Action, Controller},
+    reflector::ObjectRef,
+    watcher,
+};
+use kube::{Client, ResourceExt};
+use serde_json::json;
+use std::{
+    future::Future,
+    sync::{Arc, atomic::Ordering::Relaxed},
+    time::Duration,
+};
+
+use crate::monitoring::Monitor;
+use crate::{
+    OperatorError, SuyoriInstance, SuyoriPlugin, SuyoriShelfLayout, SuyoriSmartView,
+    compile_instance,
+};
+pub use managed::apply_compiled_resources;
+pub use status::patch_instance_status;
 
 /// Server-Side Apply field manager identity used by `suyori-operator`.
 pub const FIELD_MANAGER: &str = "suyori-operator";
@@ -29,263 +38,205 @@ pub const DEFAULT_REQUEUE_SUCCESS: Duration = Duration::from_secs(300);
 /// Default retry backoff interval after a failed reconciliation.
 pub const DEFAULT_REQUEUE_ERROR: Duration = Duration::from_secs(30);
 
-/// Shared state passed to each [`reconcile`] invocation.
+/// Kubernetes finalizer attached before creating any child resource.
+pub const FINALIZER: &str = "suyori.io/cleanup";
+
+/// Context shared by the workers of one active leader.
 #[derive(Clone)]
 pub struct ReconcileContext {
     /// Connected Kubernetes API client.
     pub client: Client,
+    monitor: Arc<Monitor>,
 }
 
 impl ReconcileContext {
-    /// Create a new controller context backed by `client`.
+    /// Construct a reconciliation context with independent metrics.
     #[must_use]
-    pub const fn new(client: Client) -> Self {
-        Self { client }
+    pub fn new(client: Client) -> Self {
+        Self {
+            client,
+            monitor: Arc::default(),
+        }
     }
 }
 
-/// Reconcile a single [`SuyoriInstance`] using Server-Side Apply and status subresource patching.
+async fn finalize(
+    api: &Api<SuyoriInstance>,
+    instance: &SuyoriInstance,
+    install: bool,
+) -> Result<(), OperatorError> {
+    let mut finalizers = instance.finalizers().to_vec();
+    if install {
+        finalizers.push(FINALIZER.into())
+    } else {
+        finalizers.retain(|f| f != FINALIZER)
+    }
+    // A merge patch is safe here only with optimistic concurrency and a UID
+    // guard. Another controller may have changed its own finalizer meanwhile.
+    let body = json!({"metadata":{
+        "uid":instance.uid().ok_or(OperatorError::MissingIdentity)?,
+        "resourceVersion":instance.resource_version().ok_or(OperatorError::MissingIdentity)?,
+        "finalizers":finalizers
+    }});
+    api.patch(
+        &instance.name_any(),
+        &PatchParams::default(),
+        &Patch::Merge(&body),
+    )
+    .await?;
+    Ok(())
+}
+
+/// Reconcile one instance, preserving unrelated finalizers and existing
+/// workload state when the desired configuration is invalid.
 pub async fn reconcile(
     instance: Arc<SuyoriInstance>,
     ctx: Arc<ReconcileContext>,
 ) -> Result<Action, OperatorError> {
-    let name = instance.name_any();
-    if name.trim().is_empty() {
-        return Err(OperatorError::InvalidInstance(
-            "SuyoriInstance missing metadata.name".to_owned(),
-        ));
+    let namespace = instance.namespace().ok_or(OperatorError::MissingIdentity)?;
+    if instance.name_any().is_empty()
+        || instance.uid().is_none()
+        || instance.resource_version().is_none()
+    {
+        return Err(OperatorError::MissingIdentity);
     }
-    let namespace = instance.namespace().ok_or_else(|| {
-        OperatorError::InvalidInstance(format!(
-            "SuyoriInstance `{name}` is missing metadata.namespace"
-        ))
-    })?;
-
-    let client = ctx.client.clone();
-    let instances_api: Api<SuyoriInstance> = Api::namespaced(client.clone(), &namespace);
-    let plugins_api: Api<SuyoriPlugin> = Api::namespaced(client.clone(), &namespace);
-    let smart_views_api: Api<SuyoriSmartView> = Api::namespaced(client.clone(), &namespace);
-    let shelf_layouts_api: Api<SuyoriShelfLayout> = Api::namespaced(client.clone(), &namespace);
-
-    let list_params = ListParams::default();
-    let plugins = plugins_api.list(&list_params).await?.items;
-    let smart_views = smart_views_api.list(&list_params).await?.items;
-    let shelf_layouts = shelf_layouts_api.list(&list_params).await?.items;
-
-    let compiled = match compile_instance(&instance, &plugins, &smart_views, &shelf_layouts) {
+    let client = &ctx.client;
+    let instances = Api::<SuyoriInstance>::namespaced(client.clone(), &namespace);
+    let registered = instance.finalizers().iter().any(|f| f == FINALIZER);
+    if instance.metadata.deletion_timestamp.is_some() {
+        if !registered {
+            return Ok(Action::await_change());
+        }
+        if !managed::clean(client, &namespace, &instance).await? {
+            return Ok(Action::requeue(Duration::from_secs(2)));
+        }
+        finalize(&instances, &instance, false).await?;
+        ctx.monitor.finalized.fetch_add(1, Relaxed);
+        return Ok(Action::await_change());
+    }
+    if !registered {
+        finalize(&instances, &instance, true).await?;
+        return Ok(Action::await_change());
+    }
+    let list = ListParams::default();
+    let plugins = Api::<SuyoriPlugin>::namespaced(client.clone(), &namespace);
+    let smart = Api::<SuyoriSmartView>::namespaced(client.clone(), &namespace);
+    let shelves = Api::<SuyoriShelfLayout>::namespaced(client.clone(), &namespace);
+    let (plugins, smart, shelves) =
+        tokio::try_join!(plugins.list(&list), smart.list(&list), shelves.list(&list))?;
+    let compiled = match compile_instance(&instance, &plugins.items, &smart.items, &shelves.items) {
         Ok(compiled) => compiled,
         Err(err) => {
-            tracing::warn!(
-                instance = %name,
-                namespace = %namespace,
-                error = %err,
-                "failed compiling SuyoriInstance resources"
-            );
-            let failed_status = SuyoriInstanceStatus {
-                ready_replicas: 0,
-                config_sha256: None,
-                phase: InstancePhase::InvalidConfig,
-                message: Some(err.to_string()),
-            };
-            if let Err(status_err) =
-                patch_instance_status(&instances_api, &name, &failed_status).await
-            {
-                tracing::warn!(
-                    instance = %name,
-                    namespace = %namespace,
-                    error = %status_err,
-                    "failed updating SuyoriInstance error status"
-                );
-            }
+            status::write(&instances, &instance, &status::invalid(&instance, &err)).await?;
             return Err(err);
         }
     };
-
-    let ready_replicas = apply_compiled_resources(&client, &namespace, &compiled).await?;
-    let desired = instance.spec.replicas;
-    let phase = if desired == 0 || ready_replicas >= desired {
-        InstancePhase::Ready
-    } else if ready_replicas > 0 {
-        InstancePhase::Degraded
-    } else {
-        InstancePhase::Pending
+    let deployment = match managed::synchronize(client, &namespace, &compiled).await {
+        Ok(result) => result,
+        Err(err @ OperatorError::OwnershipConflict) => {
+            status::write(&instances, &instance, &status::invalid(&instance, &err)).await?;
+            return Err(err);
+        }
+        Err(err) => return Err(err),
     };
-
-    let status = SuyoriInstanceStatus {
-        ready_replicas,
-        config_sha256: Some(compiled.config_sha256.clone()),
-        phase,
-        message: Some(format!(
-            "reconciled ({ready_replicas}/{desired} replicas ready)"
-        )),
-    };
-    patch_instance_status(&instances_api, &name, &status).await?;
-
-    tracing::info!(
-        instance = %name,
-        namespace = %namespace,
-        phase = %phase,
-        ready_replicas,
-        desired_replicas = desired,
-        config_sha256 = %compiled.config_sha256,
-        "reconciled SuyoriInstance"
-    );
-
+    let observed = status::observed(&instance, deployment, compiled.config_sha256);
+    status::write(&instances, &instance, &observed).await?;
+    ctx.monitor.reconciled.fetch_add(1, Relaxed);
     Ok(Action::requeue(DEFAULT_REQUEUE_SUCCESS))
 }
 
-/// Apply all compiled Kubernetes resources for a [`SuyoriInstance`] via Server-Side Apply.
-///
-/// Returns the observed `status.ready_replicas` from the applied `Deployment`.
-pub async fn apply_compiled_resources(
-    client: &Client,
-    namespace: &str,
-    compiled: &CompiledResources,
-) -> Result<i32, OperatorError> {
-    let apply_params = PatchParams::apply(FIELD_MANAGER).force();
-
-    let cm_api: Api<ConfigMap> = Api::namespaced(client.clone(), namespace);
-    let cm_name = resource_name(&compiled.config_map, "ConfigMap")?;
-    cm_api
-        .patch(&cm_name, &apply_params, &Patch::Apply(&compiled.config_map))
-        .await?;
-
-    let deploy_api: Api<Deployment> = Api::namespaced(client.clone(), namespace);
-    let deploy_name = resource_name(&compiled.deployment, "Deployment")?;
-    let applied_deploy = deploy_api
-        .patch(
-            &deploy_name,
-            &apply_params,
-            &Patch::Apply(&compiled.deployment),
-        )
-        .await?;
-
-    let svc_api: Api<Service> = Api::namespaced(client.clone(), namespace);
-    let public_svc_name = resource_name(&compiled.public_service, "Service")?;
-    svc_api
-        .patch(
-            &public_svc_name,
-            &apply_params,
-            &Patch::Apply(&compiled.public_service),
-        )
-        .await?;
-
-    let ops_svc_name = resource_name(&compiled.ops_service, "Service")?;
-    svc_api
-        .patch(
-            &ops_svc_name,
-            &apply_params,
-            &Patch::Apply(&compiled.ops_service),
-        )
-        .await?;
-
-    let np_api: Api<NetworkPolicy> = Api::namespaced(client.clone(), namespace);
-    let np_name = resource_name(&compiled.network_policy, "NetworkPolicy")?;
-    np_api
-        .patch(
-            &np_name,
-            &apply_params,
-            &Patch::Apply(&compiled.network_policy),
-        )
-        .await?;
-
-    let ready_replicas = applied_deploy
-        .status
-        .and_then(|s| s.ready_replicas)
-        .unwrap_or(0);
-    Ok(ready_replicas)
-}
-
-/// Patch the `/status` subresource of a [`SuyoriInstance`] via Server-Side Apply.
-pub async fn patch_instance_status(
-    api: &Api<SuyoriInstance>,
-    name: &str,
-    status: &SuyoriInstanceStatus,
-) -> Result<(), OperatorError> {
-    let patch_body = json!({
-        "apiVersion": SuyoriInstance::api_version(&()),
-        "kind": SuyoriInstance::kind(&()),
-        "status": status,
-    });
-    let params = PatchParams::apply(FIELD_MANAGER).force();
-    api.patch_status(name, &params, &Patch::Apply(&patch_body))
-        .await?;
-    Ok(())
-}
-
-/// Default controller error backoff policy.
+/// Requeue a failed attempt without copying user input or transport errors to logs.
 #[must_use]
 pub fn error_policy(
     instance: Arc<SuyoriInstance>,
     error: &OperatorError,
-    _ctx: Arc<ReconcileContext>,
+    ctx: Arc<ReconcileContext>,
 ) -> Action {
-    tracing::warn!(
-        instance = %instance.name_any(),
-        namespace = instance.namespace().as_deref().unwrap_or("<none>"),
-        error = %error,
-        retry_seconds = DEFAULT_REQUEUE_ERROR.as_secs(),
-        "reconcile failed; scheduling retry"
-    );
-    Action::requeue(DEFAULT_REQUEUE_ERROR)
+    ctx.monitor.failed.fetch_add(1, Relaxed);
+    let delay = match error {
+        OperatorError::Kube(kube::Error::Api(response)) if response.code == 409 => {
+            Duration::from_secs(1)
+        }
+        _ => DEFAULT_REQUEUE_ERROR,
+    };
+    let reason = match error {
+        OperatorError::Kube(kube::Error::Api(api)) => format!("HTTP {}", api.code),
+        OperatorError::Kube(_) => "Kubernetes transport".into(),
+        OperatorError::OwnershipConflict => "ownership conflict".into(),
+        _ => "configuration rejected".into(),
+    };
+    tracing::warn!(instance=%instance.name_any(),reason,retry_seconds=delay.as_secs(),"reconciliation failed");
+    Action::requeue(delay)
 }
 
-/// Run the `kube::runtime::Controller` loop until `shutdown` resolves.
-///
-/// When `namespace` is `Some`, watches are restricted to that namespace; otherwise all
-/// namespaces are watched.
-pub async fn run_controller<F>(client: Client, namespace: Option<&str>, shutdown: F)
+/// Run a namespaced controller under Kubernetes Lease election, using the
+/// client's own namespace if none is supplied.
+pub async fn run_controller<F>(
+    client: Client,
+    namespace: Option<&str>,
+    shutdown: F,
+) -> Result<(), OperatorError>
 where
-    F: Future<Output = ()> + Send + Sync + 'static,
+    F: Future<Output = ()> + Send,
 {
-    let instances: Api<SuyoriInstance> = scoped_api(client.clone(), namespace);
-    let config_maps: Api<ConfigMap> = scoped_api(client.clone(), namespace);
-    let deployments: Api<Deployment> = scoped_api(client.clone(), namespace);
-    let services: Api<Service> = scoped_api(client.clone(), namespace);
-    let network_policies: Api<NetworkPolicy> = scoped_api(client.clone(), namespace);
-    let plugins: Api<SuyoriPlugin> = scoped_api(client.clone(), namespace);
-    let smart_views: Api<SuyoriSmartView> = scoped_api(client.clone(), namespace);
-    let shelf_layouts: Api<SuyoriShelfLayout> = scoped_api(client.clone(), namespace);
+    let namespace = namespace
+        .unwrap_or_else(|| client.default_namespace())
+        .to_owned();
+    crate::election::supervise(client, &namespace, "operator", Arc::default(), shutdown).await
+}
 
-    let ctx = Arc::new(ReconcileContext::new(client));
+pub(crate) async fn active(client: Client, namespace: String, monitor: Arc<Monitor>) {
+    let instances = Api::<SuyoriInstance>::namespaced(client.clone(), &namespace);
+    let ctx = Arc::new(ReconcileContext {
+        client: client.clone(),
+        monitor: monitor.clone(),
+    });
     let wc = watcher::Config::default();
-
     Controller::new(instances, wc.clone())
-        .owns(config_maps, wc.clone())
-        .owns(deployments, wc.clone())
-        .owns(services, wc.clone())
-        .owns(network_policies, wc.clone())
-        .watches(plugins, wc.clone(), map_plugin_to_instance)
-        .watches(smart_views, wc.clone(), map_smart_view_to_instance)
-        .watches(shelf_layouts, wc, map_shelf_layout_to_instance)
-        .graceful_shutdown_on(shutdown)
+        .owns(
+            Api::<ConfigMap>::namespaced(client.clone(), &namespace),
+            wc.clone(),
+        )
+        .owns(
+            Api::<Deployment>::namespaced(client.clone(), &namespace),
+            wc.clone(),
+        )
+        .owns(
+            Api::<Service>::namespaced(client.clone(), &namespace),
+            wc.clone(),
+        )
+        .owns(
+            Api::<NetworkPolicy>::namespaced(client.clone(), &namespace),
+            wc.clone(),
+        )
+        .watches(
+            Api::<SuyoriPlugin>::namespaced(client.clone(), &namespace),
+            wc.clone(),
+            map_plugin_to_instance,
+        )
+        .watches(
+            Api::<SuyoriSmartView>::namespaced(client.clone(), &namespace),
+            wc.clone(),
+            map_smart_view_to_instance,
+        )
+        .watches(
+            Api::<SuyoriShelfLayout>::namespaced(client, &namespace),
+            wc,
+            map_shelf_layout_to_instance,
+        )
         .run(reconcile, error_policy, ctx)
-        .for_each(|res| async move {
-            match res {
-                Ok((obj_ref, _action)) => {
-                    tracing::debug!(
-                        instance = %obj_ref.name,
-                        namespace = obj_ref.namespace.as_deref().unwrap_or("<none>"),
-                        "controller reconciliation cycle completed"
-                    );
-                }
-                Err(err) => {
-                    tracing::warn!(error = %err, "controller event stream error");
-                }
+        .for_each(|res| {
+            if matches!(
+                res,
+                Err(kube::runtime::controller::Error::QueueError(_)
+                    | kube::runtime::controller::Error::RunnerError(_))
+            ) {
+                monitor.watch_errors.fetch_add(1, Relaxed);
+                tracing::warn!("controller event stream error");
             }
+            futures::future::ready(())
         })
         .await;
-}
-
-fn scoped_api<K>(client: Client, namespace: Option<&str>) -> Api<K>
-where
-    K: Resource<Scope = k8s_openapi::NamespaceResourceScope>,
-    <K as Resource>::DynamicType: Default,
-{
-    match namespace {
-        Some(ns) => Api::namespaced(client, ns),
-        None => Api::all(client),
-    }
 }
 
 fn map_plugin_to_instance(plugin: SuyoriPlugin) -> Option<ObjectRef<SuyoriInstance>> {
@@ -313,13 +264,4 @@ fn map_shelf_layout_to_instance(sl: SuyoriShelfLayout) -> Option<ObjectRef<Suyor
         return None;
     }
     Some(ObjectRef::new(target).within(&ns))
-}
-
-fn resource_name<K: Resource>(resource: &K, kind: &str) -> Result<String, OperatorError> {
-    resource
-        .meta()
-        .name
-        .clone()
-        .filter(|n| !n.trim().is_empty())
-        .ok_or_else(|| OperatorError::InvalidInstance(format!("compiled {kind} missing name")))
 }

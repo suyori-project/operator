@@ -1,0 +1,27 @@
+apiVersion: suyori.io/v1alpha1
+kind: SuyoriInstance
+metadata:
+  name: example
+spec:
+  replicas: 1
+  ha_mode: true
+  postgres_secret_ref:
+    name: database
+    dsn_key: dsn
+    ca_key: ca.crt
+    tls_mode: verify-full
+  security_secret_ref:
+    name: security
+  infrastructure:
+    event_bus:
+      backend: postgres
+    client_transport:
+      backend: websocket_and_sse
+    distributed_cache:
+      backend: postgres
+    presence_store:
+      backend: postgres
+    outbox_queue:
+      backend: postgres
+    lease_coordinator:
+      backend: postgres

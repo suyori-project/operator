@@ -1,0 +1,29 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: suyori-operator
+spec:
+  selector:
+    app.kubernetes.io/name: suyori-operator
+  ports:
+    - name: management
+      port: 8081
+      targetPort: management
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: suyori-operator-monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: suyori-operator
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: monitoring
+      ports:
+        - protocol: TCP
+          port: 8081

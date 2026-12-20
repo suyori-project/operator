@@ -45,7 +45,7 @@ pub struct SuyoriPluginSpec {
     /// Optional circuit breaker parameters.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub circuit_breaker: Option<CircuitBreakerSpec>,
-    /// Map of logical secret names to `file:///...` URIs.
+    /// Map of logical secret names to `file:///run/secrets/<secret-name>/<key>` URIs.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub secret_files: BTreeMap<String, String>,
     /// Opaque plugin-specific configuration object validated via `PluginService.ValidateConfig`.
