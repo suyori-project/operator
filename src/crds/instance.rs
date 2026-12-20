@@ -10,7 +10,7 @@ use super::policies::{
 };
 
 /// Default container image for `suyori-core`.
-pub const DEFAULT_CORE_IMAGE: &str = "ghcr.io/suyori-project/core@sha256:5409ede3632945191d63319225d9c06c5ee8e32fa1f73f0603e5a33cbe54d4f7";
+pub const DEFAULT_CORE_IMAGE: &str = "ghcr.io/suyori-project/core@sha256:3b3874b6bc90764a5cd66e9f5e20ad6457b0fd3c0cd683e53d1e09a0c6ab03e6";
 /// Default Public Client API port.
 pub const DEFAULT_PUBLIC_PORT: u16 = 8080;
 /// Default isolated OpsService and `/metrics` port.
