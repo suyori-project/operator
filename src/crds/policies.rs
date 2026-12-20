@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 /// Identity provider and RBAC specification matching `ServerConfig.identity`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 pub struct IdentitySpec {
+    /// Secret file authorizing incoming SCIM requests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scim_bearer_token_file: Option<String>,
     /// Default identity plugin identifier.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_provider_plugin_id: Option<String>,

@@ -57,6 +57,18 @@ pub enum OperatorError {
     #[error("JSON processing failed: {0}")]
     Json(#[from] serde_json::Error),
 
+    /// A same-name object exists outside this instance's control.
+    #[error("resource ownership conflict")]
+    OwnershipConflict,
+
+    /// Object identity or resourceVersion is missing or changed.
+    #[error("resource identity is unavailable")]
+    MissingIdentity,
+
+    /// The controller or management listener exited unexpectedly.
+    #[error("operator runtime stopped unexpectedly")]
+    Runtime,
+
     /// Kubernetes API client error during reconciliation.
     #[error("Kubernetes API error: {0}")]
     Kube(#[from] kube::Error),

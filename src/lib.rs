@@ -11,7 +11,9 @@
 
 pub mod compiler;
 pub mod crds;
+mod election;
 pub mod error;
+pub mod monitoring;
 pub mod reconciler;
 pub mod schema;
 
@@ -21,6 +23,7 @@ pub use crds::{
     SuyoriShelfLayout, SuyoriShelfLayoutSpec, SuyoriSmartView, SuyoriSmartViewSpec, all_crds,
     render_crds_yaml,
 };
+pub use election::supervise;
 pub use error::OperatorError;
 pub use reconciler::{ReconcileContext, run_controller};
 pub use schema::{SchemaKind, validate_json_value, validate_yaml_document};

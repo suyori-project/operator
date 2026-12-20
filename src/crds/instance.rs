@@ -10,7 +10,7 @@ use super::policies::{
 };
 
 /// Default container image for `suyori-core`.
-pub const DEFAULT_CORE_IMAGE: &str = "ghcr.io/suyori-project/core@sha256:4d0673dbef36e6e7923ab2901d71830969a50037450317ade29cc1ae22c9ee1e";
+pub const DEFAULT_CORE_IMAGE: &str = "ghcr.io/suyori-project/core@sha256:5409ede3632945191d63319225d9c06c5ee8e32fa1f73f0603e5a33cbe54d4f7";
 /// Default Public Client API port.
 pub const DEFAULT_PUBLIC_PORT: u16 = 8080;
 /// Default isolated OpsService and `/metrics` port.
@@ -62,6 +62,9 @@ pub struct SuyoriInstanceSpec {
     /// Desired number of `suyori-core` pod replicas.
     #[serde(default = "default_replicas")]
     pub replicas: i32,
+    /// Core container resources in millicores and MiB.
+    #[serde(default)]
+    pub resources: CoreResources,
     /// Container image for `suyori-core`.
     #[serde(default = "default_image")]
     pub image: String,
@@ -103,6 +106,39 @@ pub struct SuyoriInstanceSpec {
     pub delivery_policies: BTreeMap<String, DeliveryPolicySpec>,
 }
 
+/// CPU and memory allocation for a Core container.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ComputeSpec {
+    /// Positive CPU allocation in millicores.
+    pub cpu_millis: u32,
+    /// Positive memory allocation in mebibytes.
+    pub memory_mib: u32,
+}
+
+/// Kubernetes resource requests and limits.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CoreResources {
+    /// Scheduling requirements.
+    pub requests: ComputeSpec,
+    /// Runtime limits, at least as large as the corresponding requests.
+    pub limits: ComputeSpec,
+}
+
+impl Default for CoreResources {
+    fn default() -> Self {
+        Self {
+            requests: ComputeSpec {
+                cpu_millis: 100,
+                memory_mib: 128,
+            },
+            limits: ComputeSpec {
+                cpu_millis: 1000,
+                memory_mib: 512,
+            },
+        }
+    }
+}
+
 /// Lifecycle phase reported on [`SuyoriInstanceStatus`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 pub enum InstancePhase {
@@ -113,6 +149,8 @@ pub enum InstancePhase {
     Ready,
     /// Resources are applied but fewer than desired replicas are ready.
     Degraded,
+    /// A same-name object belongs to another owner.
+    OwnershipConflict,
     /// Compilation, JSON Schema validation, or HA topology checks failed.
     InvalidConfig,
 }
@@ -123,6 +161,7 @@ impl fmt::Display for InstancePhase {
             Self::Pending => f.write_str("Pending"),
             Self::Ready => f.write_str("Ready"),
             Self::Degraded => f.write_str("Degraded"),
+            Self::OwnershipConflict => f.write_str("OwnershipConflict"),
             Self::InvalidConfig => f.write_str("InvalidConfig"),
         }
     }
@@ -134,6 +173,9 @@ pub struct SuyoriInstanceStatus {
     /// Number of ready `suyori-core` pod replicas reported by the managed Deployment.
     #[serde(default)]
     pub ready_replicas: i32,
+    /// Instance generation evaluated by this status.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_generation: Option<i64>,
     /// Deterministic SHA-256 digest of the compiled ConfigMap payload.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config_sha256: Option<String>,
@@ -153,6 +195,9 @@ pub struct PostgresSecretRef {
     /// Key inside the Secret containing the PostgreSQL DSN (defaults to `dsn`).
     #[serde(default = "default_postgres_dsn_key")]
     pub dsn_key: String,
+    /// Optional key mounted beside the DSN for its sslrootcert path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ca_key: Option<String>,
     /// Optional maximum PostgreSQL connection pool size (2..=500).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_connections: Option<u32>,

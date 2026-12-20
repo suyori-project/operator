@@ -1,0 +1,1111 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: suyoriinstances.suyori.io
+spec:
+  group: suyori.io
+  names:
+    kind: SuyoriInstance
+    plural: suyoriinstances
+    shortNames:
+    - suyori
+    singular: suyoriinstance
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.replicas
+      name: Replicas
+      type: integer
+    - jsonPath: .status.ready_replicas
+      name: Ready
+      type: integer
+    - jsonPath: .spec.ha_mode
+      name: HA
+      type: boolean
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: Auto-generated derived type for SuyoriInstanceSpec via `CustomResource`
+        properties:
+          spec:
+            description: Specification for a declarative Suyori Core deployment (`SuyoriInstance`).
+            properties:
+              delivery_policies:
+                additionalProperties:
+                  description: Playback delivery policy matching `ServerConfig.delivery_policies.*`.
+                  properties:
+                    allow_audio_transcode:
+                      description: Allow audio-only transcoding when needed.
+                      nullable: true
+                      type: boolean
+                    allow_lossless_remux:
+                      description: Allow lossless container remuxing.
+                      nullable: true
+                      type: boolean
+                    allow_video_transcode:
+                      description: Allow video transcoding as a last resort.
+                      nullable: true
+                      type: boolean
+                    max_concurrent_transforms:
+                      description: Maximum concurrent playback transforms allowed.
+                      format: uint32
+                      minimum: 0.0
+                      nullable: true
+                      type: integer
+                    prefer_direct_redirect:
+                      description: Prefer direct redirect/URL playback whenever client capabilities permit.
+                      nullable: true
+                      type: boolean
+                    preferred_hw_accel:
+                      description: Ordered hardware acceleration preferences.
+                      items:
+                        description: Hardware acceleration backend preferences for playback transforms.
+                        enum:
+                        - qsv
+                        - vaapi
+                        - nvenc
+                        - none
+                        type: string
+                      type: array
+                    preserve_ass_subtitles:
+                      description: Preserve ASS/SSA styled subtitles.
+                      nullable: true
+                      type: boolean
+                    preserve_chapters:
+                      description: Preserve chapter markers.
+                      nullable: true
+                      type: boolean
+                    preserve_embedded_fonts:
+                      description: Preserve embedded subtitle fonts.
+                      nullable: true
+                      type: boolean
+                    preserve_hdr_metadata:
+                      description: Preserve HDR metadata during delivery.
+                      nullable: true
+                      type: boolean
+                  type: object
+                description: Named playback delivery policies.
+                type: object
+              ha_mode:
+                default: false
+                description: Enables high-availability fail-fast enforcement (rejects `in_memory` backends).
+                type: boolean
+              hot_reload:
+                description: Optional hot-reload flag forwarded into `ServerConfig.server.hot_reload`.
+                nullable: true
+                type: boolean
+              identity:
+                description: Optional identity provider and RBAC configuration.
+                nullable: true
+                properties:
+                  default_provider_plugin_id:
+                    description: Default identity plugin identifier.
+                    nullable: true
+                    type: string
+                  rbac:
+                    description: Role definitions and external IdP group-to-role mappings.
+                    nullable: true
+                    properties:
+                      group_mappings:
+                        additionalProperties:
+                          items:
+                            type: string
+                          type: array
+                        description: Mapping from external identity groups to Suyori role names.
+                        type: object
+                      roles:
+                        additionalProperties:
+                          description: Permissions and defaults attached to a single RBAC role.
+                          properties:
+                            delivery_policy:
+                              description: Default playback delivery policy identifier.
+                              nullable: true
+                              type: string
+                            max_profiles:
+                              description: Maximum viewing profiles permitted (1..=20).
+                              format: uint32
+                              minimum: 0.0
+                              nullable: true
+                              type: integer
+                            multi_profile:
+                              description: Whether the role may create multiple viewing profiles.
+                              nullable: true
+                              type: boolean
+                            ops_read:
+                              description: Whether the role may access read-only `OpsService` endpoints.
+                              nullable: true
+                              type: boolean
+                            ranking_profile:
+                              description: Default ranking profile identifier.
+                              nullable: true
+                              type: string
+                            watch_together_host:
+                              description: Whether the role may host Watch-Together sessions.
+                              nullable: true
+                              type: boolean
+                          type: object
+                        description: Named RBAC role policies.
+                        type: object
+                    type: object
+                  scim_bearer_token_file:
+                    description: Secret file authorizing incoming SCIM requests.
+                    nullable: true
+                    type: string
+                  self_service_tracker_oauth:
+                    description: Whether users may connect tracker OAuth tokens self-service.
+                    nullable: true
+                    type: boolean
+                type: object
+              image:
+                default: ghcr.io/suyori-project/core@sha256:5409ede3632945191d63319225d9c06c5ee8e32fa1f73f0603e5a33cbe54d4f7
+                description: Container image for `suyori-core`.
+                type: string
+              infrastructure:
+                description: Infrastructure backend wiring (event bus, client transport, cache, presence, outbox, leases).
+                properties:
+                  client_transport:
+                    description: Client push transport configuration (`websocket`, `sse`, `websocket_and_sse`).
+                    properties:
+                      backend:
+                        description: Transport mode (`websocket`, `sse`, or `websocket_and_sse`).
+                        enum:
+                        - websocket
+                        - sse
+                        - websocket_and_sse
+                        type: string
+                      heartbeat_seconds:
+                        description: Optional heartbeat interval in seconds (5..=120).
+                        format: uint32
+                        minimum: 0.0
+                        nullable: true
+                        type: integer
+                    required:
+                    - backend
+                    type: object
+                  distributed_cache:
+                    description: Distributed cache backend.
+                    properties:
+                      auth_file:
+                        description: Optional `file:///...` secret reference for backend authentication.
+                        nullable: true
+                        type: string
+                      backend:
+                        description: Selected infrastructure backend implementation.
+                        enum:
+                        - postgres
+                        - in_memory
+                        - valkey
+                        - redis
+                        - nats
+                        type: string
+                      endpoint:
+                        description: External endpoint URI (required for `valkey`, `redis`, and `nats`).
+                        nullable: true
+                        type: string
+                    required:
+                    - backend
+                    type: object
+                  event_bus:
+                    description: Event bus backend (`postgres`, `in_memory`, `valkey`, `redis`, `nats`).
+                    properties:
+                      auth_file:
+                        description: Optional `file:///...` secret reference for backend authentication.
+                        nullable: true
+                        type: string
+                      backend:
+                        description: Selected infrastructure backend implementation.
+                        enum:
+                        - postgres
+                        - in_memory
+                        - valkey
+                        - redis
+                        - nats
+                        type: string
+                      endpoint:
+                        description: External endpoint URI (required for `valkey`, `redis`, and `nats`).
+                        nullable: true
+                        type: string
+                    required:
+                    - backend
+                    type: object
+                  lease_coordinator:
+                    description: Distributed leader/lease coordinator backend.
+                    properties:
+                      auth_file:
+                        description: Optional `file:///...` secret reference for backend authentication.
+                        nullable: true
+                        type: string
+                      backend:
+                        description: Selected infrastructure backend implementation.
+                        enum:
+                        - postgres
+                        - in_memory
+                        - valkey
+                        - redis
+                        - nats
+                        type: string
+                      endpoint:
+                        description: External endpoint URI (required for `valkey`, `redis`, and `nats`).
+                        nullable: true
+                        type: string
+                    required:
+                    - backend
+                    type: object
+                  outbox_queue:
+                    description: Transactional outbox queue backend (`postgres` or `nats`).
+                    properties:
+                      auth_file:
+                        description: Optional `file:///...` secret reference for authentication.
+                        nullable: true
+                        type: string
+                      backend:
+                        description: Selected outbox backend (`postgres` or `nats`).
+                        enum:
+                        - postgres
+                        - nats
+                        type: string
+                      endpoint:
+                        description: 'External endpoint URI (required when `backend: nats`).'
+                        nullable: true
+                        type: string
+                    required:
+                    - backend
+                    type: object
+                  presence_store:
+                    description: Live presence and Watch-Together state store backend.
+                    properties:
+                      auth_file:
+                        description: Optional `file:///...` secret reference for backend authentication.
+                        nullable: true
+                        type: string
+                      backend:
+                        description: Selected infrastructure backend implementation.
+                        enum:
+                        - postgres
+                        - in_memory
+                        - valkey
+                        - redis
+                        - nats
+                        type: string
+                      endpoint:
+                        description: External endpoint URI (required for `valkey`, `redis`, and `nats`).
+                        nullable: true
+                        type: string
+                    required:
+                    - backend
+                    type: object
+                required:
+                - client_transport
+                - distributed_cache
+                - event_bus
+                - lease_coordinator
+                - outbox_queue
+                - presence_store
+                type: object
+              library_sync:
+                description: Optional 3-way library sync configuration.
+                nullable: true
+                properties:
+                  poll_interval_seconds:
+                    description: Background polling interval in seconds (>= 60).
+                    format: uint32
+                    minimum: 0.0
+                    nullable: true
+                    type: integer
+                  trackers:
+                    description: Configured tracker synchronization bindings.
+                    items:
+                      description: Single tracker sync binding inside [`LibrarySyncSpec`].
+                      properties:
+                        conflict_policy:
+                          description: Conflict resolution policy for 3-way library sync.
+                          enum:
+                          - non_regressive_merge
+                          - prefer_local
+                          - prefer_remote
+                          - manual_review
+                          nullable: true
+                          type: string
+                        domains:
+                          description: Media domains synchronized with this tracker.
+                          items:
+                            description: Media domain selector matching Suyori v1 `mediaDomain`.
+                            enum:
+                            - anime
+                            - show
+                            - movie
+                            type: string
+                          type: array
+                        plugin_id:
+                          description: Identifier of the registered library plugin.
+                          type: string
+                        status_fallback_map:
+                          additionalProperties:
+                            description: Canonical library entry status.
+                            enum:
+                            - watching
+                            - rewatching
+                            - paused
+                            - completed
+                            - plan_to_watch
+                            - dropped
+                            type: string
+                          description: Optional status fallback translation table.
+                          type: object
+                        sync_role:
+                          description: Direction of synchronization.
+                          enum:
+                          - bidirectional
+                          - push_only
+                          - pull_only
+                          type: string
+                        unsupported_status_strategy:
+                          description: Handling strategy when a remote tracker lacks a canonical status.
+                          enum:
+                          - skip_status_push
+                          - map_to_fallback
+                          nullable: true
+                          type: string
+                      required:
+                      - domains
+                      - plugin_id
+                      - sync_role
+                      type: object
+                    type: array
+                type: object
+              metadata:
+                description: Optional metadata caching and per-domain field precedence configuration.
+                nullable: true
+                properties:
+                  cache_ttl_seconds:
+                    description: Fresh cache lifetime in seconds (>= 60).
+                    format: uint32
+                    minimum: 0.0
+                    nullable: true
+                    type: integer
+                  domain_precedence:
+                    description: Per-domain metadata plugin precedence chains.
+                    nullable: true
+                    properties:
+                      anime:
+                        description: Precedence rules for the `anime` domain.
+                        nullable: true
+                        properties:
+                          artwork:
+                            description: Ordered plugin IDs for artwork resolution.
+                            items:
+                              type: string
+                            type: array
+                          episodes:
+                            description: Ordered plugin IDs for episode guide resolution.
+                            items:
+                              type: string
+                            type: array
+                          relations:
+                            description: Ordered plugin IDs for franchise/relation graph resolution.
+                            items:
+                              type: string
+                            type: array
+                          synopses:
+                            description: Ordered plugin IDs for synopsis resolution.
+                            items:
+                              type: string
+                            type: array
+                          titles:
+                            description: Ordered plugin IDs for title resolution.
+                            items:
+                              type: string
+                            type: array
+                        type: object
+                      movie:
+                        description: Precedence rules for the `movie` domain.
+                        nullable: true
+                        properties:
+                          artwork:
+                            description: Ordered plugin IDs for artwork resolution.
+                            items:
+                              type: string
+                            type: array
+                          episodes:
+                            description: Ordered plugin IDs for episode guide resolution.
+                            items:
+                              type: string
+                            type: array
+                          relations:
+                            description: Ordered plugin IDs for franchise/relation graph resolution.
+                            items:
+                              type: string
+                            type: array
+                          synopses:
+                            description: Ordered plugin IDs for synopsis resolution.
+                            items:
+                              type: string
+                            type: array
+                          titles:
+                            description: Ordered plugin IDs for title resolution.
+                            items:
+                              type: string
+                            type: array
+                        type: object
+                      show:
+                        description: Precedence rules for the `show` domain.
+                        nullable: true
+                        properties:
+                          artwork:
+                            description: Ordered plugin IDs for artwork resolution.
+                            items:
+                              type: string
+                            type: array
+                          episodes:
+                            description: Ordered plugin IDs for episode guide resolution.
+                            items:
+                              type: string
+                            type: array
+                          relations:
+                            description: Ordered plugin IDs for franchise/relation graph resolution.
+                            items:
+                              type: string
+                            type: array
+                          synopses:
+                            description: Ordered plugin IDs for synopsis resolution.
+                            items:
+                              type: string
+                            type: array
+                          titles:
+                            description: Ordered plugin IDs for title resolution.
+                            items:
+                              type: string
+                            type: array
+                        type: object
+                    type: object
+                  stale_while_revalidate_seconds:
+                    description: Stale-while-revalidate window in seconds (>= 60).
+                    format: uint32
+                    minimum: 0.0
+                    nullable: true
+                    type: integer
+                type: object
+              ops_port:
+                default: 9090
+                description: Isolated management and `/metrics` listener port (defaults to `9090`).
+                format: uint16
+                maximum: 65535.0
+                minimum: 0.0
+                type: integer
+              otel_endpoint:
+                description: Optional OpenTelemetry collector endpoint URI.
+                nullable: true
+                type: string
+              postgres_secret_ref:
+                description: Reference to the Kubernetes Secret providing the PostgreSQL DSN file.
+                properties:
+                  ca_key:
+                    description: Optional key mounted beside the DSN for its sslrootcert path.
+                    nullable: true
+                    type: string
+                  dsn_key:
+                    default: dsn
+                    description: Key inside the Secret containing the PostgreSQL DSN (defaults to `dsn`).
+                    type: string
+                  max_connections:
+                    description: Optional maximum PostgreSQL connection pool size (2..=500).
+                    format: uint32
+                    minimum: 0.0
+                    nullable: true
+                    type: integer
+                  name:
+                    description: Kubernetes Secret name mounted read-only under `/run/secrets/postgres`.
+                    type: string
+                  tls_mode:
+                    description: PostgreSQL TLS verification mode matching Suyori v1 `config.schema.json`.
+                    enum:
+                    - require
+                    - verify-ca
+                    - verify-full
+                    nullable: true
+                    type: string
+                required:
+                - name
+                type: object
+              public_port:
+                default: 8080
+                description: Public Client API and WebSocket/SSE listener port (defaults to `8080`).
+                format: uint16
+                maximum: 65535.0
+                minimum: 0.0
+                type: integer
+              ranking_profiles:
+                additionalProperties:
+                  description: Candidate ranking profile matching `ServerConfig.ranking_profiles.*`.
+                  properties:
+                    allowed_protocols:
+                      description: Permitted source/delivery protocols.
+                      items:
+                        description: Allowed candidate retrieval protocols for ranking profiles.
+                        enum:
+                        - bittorrent
+                        - usenet_nzb
+                        - http_direct
+                        - storage_path
+                        type: string
+                      type: array
+                    cached_only:
+                      description: Restrict resolution to already-cached or immediately available items.
+                      nullable: true
+                      type: boolean
+                    max_size_bytes:
+                      description: Optional upper bound on candidate file size in bytes.
+                      format: uint64
+                      minimum: 0.0
+                      nullable: true
+                      type: integer
+                    rule_packs:
+                      description: Named declarative rule packs applied during ranking.
+                      items:
+                        type: string
+                      type: array
+                    signal_weights:
+                      additionalProperties:
+                        format: int64
+                        type: integer
+                      description: Integer weights assigned to release-intelligence signals.
+                      type: object
+                  type: object
+                description: Named candidate ranking profiles.
+                type: object
+              replicas:
+                default: 1
+                description: Desired number of `suyori-core` pod replicas.
+                format: int32
+                type: integer
+              resources:
+                default:
+                  limits:
+                    cpu_millis: 1000
+                    memory_mib: 512
+                  requests:
+                    cpu_millis: 100
+                    memory_mib: 128
+                description: Core container resources in millicores and MiB.
+                properties:
+                  limits:
+                    description: Runtime limits, at least as large as the corresponding requests.
+                    properties:
+                      cpu_millis:
+                        description: Positive CPU allocation in millicores.
+                        format: uint32
+                        minimum: 0.0
+                        type: integer
+                      memory_mib:
+                        description: Positive memory allocation in mebibytes.
+                        format: uint32
+                        minimum: 0.0
+                        type: integer
+                    required:
+                    - cpu_millis
+                    - memory_mib
+                    type: object
+                  requests:
+                    description: Scheduling requirements.
+                    properties:
+                      cpu_millis:
+                        description: Positive CPU allocation in millicores.
+                        format: uint32
+                        minimum: 0.0
+                        type: integer
+                      memory_mib:
+                        description: Positive memory allocation in mebibytes.
+                        format: uint32
+                        minimum: 0.0
+                        type: integer
+                    required:
+                    - cpu_millis
+                    - memory_mib
+                    type: object
+                required:
+                - limits
+                - requests
+                type: object
+              security_secret_ref:
+                description: Reference to the Kubernetes Secret providing encryption and session signing keys.
+                properties:
+                  name:
+                    description: Kubernetes Secret name mounted read-only under `/run/secrets/security`.
+                    type: string
+                  session_signing_key:
+                    default: session-signing-key
+                    description: Secret key holding the session signing key (defaults to `session-signing-key`).
+                    type: string
+                  token_encryption_key:
+                    default: token-kek
+                    description: Secret key holding the AEAD key encryption key (defaults to `token-kek`).
+                    type: string
+                required:
+                - name
+                type: object
+            required:
+            - infrastructure
+            - postgres_secret_ref
+            - security_secret_ref
+            type: object
+          status:
+            description: Observed reconciliation status of a [`SuyoriInstance`].
+            nullable: true
+            properties:
+              config_sha256:
+                description: Deterministic SHA-256 digest of the compiled ConfigMap payload.
+                nullable: true
+                type: string
+              message:
+                description: Human-readable status or validation diagnostic message.
+                nullable: true
+                type: string
+              observed_generation:
+                description: Instance generation evaluated by this status.
+                format: int64
+                nullable: true
+                type: integer
+              phase:
+                default: Pending
+                description: High-level reconciliation phase.
+                enum:
+                - Pending
+                - Ready
+                - Degraded
+                - OwnershipConflict
+                - InvalidConfig
+                type: string
+              ready_replicas:
+                default: 0
+                description: Number of ready `suyori-core` pod replicas reported by the managed Deployment.
+                format: int32
+                type: integer
+            type: object
+        required:
+        - spec
+        title: SuyoriInstance
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: suyoriplugins.suyori.io
+spec:
+  group: suyori.io
+  names:
+    kind: SuyoriPlugin
+    plural: suyoriplugins
+    shortNames:
+    - sp
+    singular: suyoriplugin
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.instance_ref
+      name: Instance
+      type: string
+    - jsonPath: .spec.plugin_id
+      name: PluginID
+      type: string
+    - jsonPath: .spec.enabled
+      name: Enabled
+      type: boolean
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: Auto-generated derived type for SuyoriPluginSpec via `CustomResource`
+        properties:
+          spec:
+            description: Specification for an out-of-process ConnectRPC plugin (`SuyoriPlugin`).
+            properties:
+              categories:
+                description: Plugin capability categories implemented by this endpoint.
+                items:
+                  description: Plugin capability category matching Suyori v1 `config.schema.json`.
+                  enum:
+                  - identity
+                  - library
+                  - metadata
+                  - mapping
+                  - catalog
+                  - recommendation
+                  - indexer
+                  - release_intelligence
+                  - source
+                  - storage
+                  - subtitles
+                  - playback_enrichment
+                  - playback_transform
+                  - notifications
+                  - presence
+                  - import_export
+                  type: string
+                type: array
+              circuit_breaker:
+                description: Optional circuit breaker parameters.
+                nullable: true
+                properties:
+                  cooldown_seconds:
+                    description: Cooldown duration in seconds before half-open probes (>= 5).
+                    format: uint32
+                    minimum: 0.0
+                    nullable: true
+                    type: integer
+                  failure_threshold:
+                    description: Consecutive failures before opening the circuit (>= 1).
+                    format: uint32
+                    minimum: 0.0
+                    nullable: true
+                    type: integer
+                type: object
+              config:
+                description: Opaque plugin-specific configuration object validated via `PluginService.ValidateConfig`.
+                nullable: true
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+              enabled:
+                default: true
+                description: Whether the plugin is active in the compiled `ServerConfig`.
+                type: boolean
+              endpoint:
+                description: ConnectRPC endpoint (`http://...`, `https://...`, or `unix://...`).
+                type: string
+              instance_ref:
+                description: Name of the target [`SuyoriInstance`] in the same namespace.
+                type: string
+              max_concurrency:
+                description: Optional maximum concurrent in-flight requests (1..=256).
+                format: uint32
+                minimum: 0.0
+                nullable: true
+                type: integer
+              plugin_id:
+                description: Stable canonical plugin identifier (`^[a-z][a-z0-9_-]{1,62}$`).
+                type: string
+              secret_files:
+                additionalProperties:
+                  type: string
+                description: Map of logical secret names to `file:///run/secrets/<secret-name>/<key>` URIs.
+                type: object
+              timeout_ms:
+                description: Optional per-RPC timeout in milliseconds (100..=120000).
+                format: uint32
+                minimum: 0.0
+                nullable: true
+                type: integer
+            required:
+            - categories
+            - endpoint
+            - instance_ref
+            - plugin_id
+            type: object
+        required:
+        - spec
+        title: SuyoriPlugin
+        type: object
+    served: true
+    storage: true
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: suyorismartviews.suyori.io
+spec:
+  group: suyori.io
+  names:
+    kind: SuyoriSmartView
+    plural: suyorismartviews
+    shortNames:
+    - ssv
+    singular: suyorismartview
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.instance_ref
+      name: Instance
+      type: string
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: Auto-generated derived type for SuyoriSmartViewSpec via `CustomResource`
+        properties:
+          spec:
+            description: Specification for declarative SmartView definitions (`SuyoriSmartView`).
+            properties:
+              instance_ref:
+                description: Name of the target [`SuyoriInstance`] in the same namespace.
+                type: string
+              views:
+                description: One or more SmartView definitions matching Suyori v1 `SmartViewBundle`.
+                items:
+                  description: Single SmartView definition matching Suyori v1 `SmartViewBundle.views[]`.
+                  properties:
+                    base_catalog_ref:
+                      description: Optional base catalog identifier to filter from.
+                      nullable: true
+                      type: string
+                    base_view_ref:
+                      description: Optional base SmartView identifier to compose from.
+                      nullable: true
+                      type: string
+                    builtin:
+                      description: Optional built-in SmartView evaluation strategy.
+                      enum:
+                      - continue_watching
+                      - next_up
+                      - missed_sequels
+                      - sequels_missed
+                      - plan_to_watch
+                      nullable: true
+                      type: string
+                    deduplicate_by:
+                      description: Deduplication key for SmartView query results.
+                      enum:
+                      - canonical_id
+                      - franchise_root
+                      nullable: true
+                      type: string
+                    domain:
+                      description: Target media domain.
+                      enum:
+                      - anime
+                      - show
+                      - movie
+                      - mixed
+                      type: string
+                    filter:
+                      description: Optional root filter predicate AST.
+                      nullable: true
+                      type: object
+                      x-kubernetes-preserve-unknown-fields: true
+                    id:
+                      description: Stable SmartView identifier (`^[a-z][a-z0-9_-]{1,62}$`).
+                      type: string
+                    limit:
+                      description: Optional result cap (1..=500).
+                      format: uint32
+                      minimum: 0.0
+                      nullable: true
+                      type: integer
+                    scoring:
+                      description: Optional weighted scoring rules.
+                      items:
+                        description: Weighted scoring rule inside a SmartView definition.
+                        properties:
+                          weight:
+                            description: Numeric score weight added when `when` matches.
+                            format: double
+                            type: number
+                          when:
+                            description: Predicate triggering this score adjustment.
+                            type: object
+                            x-kubernetes-preserve-unknown-fields: true
+                        required:
+                        - weight
+                        - when
+                        type: object
+                      type: array
+                    sort:
+                      description: Optional multi-key sort order.
+                      items:
+                        description: Sort rule inside a SmartView definition.
+                        properties:
+                          by:
+                            description: Field to sort by.
+                            enum:
+                            - computed_score
+                            - library.updated_at
+                            - library.last_watched_at
+                            - library.score
+                            - media.community_score
+                            - media.release_year
+                            - media.started_at
+                            - media.title
+                            - catalog.rank
+                            type: string
+                          direction:
+                            description: Sort direction.
+                            enum:
+                            - asc
+                            - desc
+                            type: string
+                        required:
+                        - by
+                        - direction
+                        type: object
+                      type: array
+                    title:
+                      description: Display title.
+                      type: string
+                    uses:
+                      description: Declared usage surfaces (non-empty, unique).
+                      items:
+                        description: Declared usage surface for a SmartView.
+                        enum:
+                        - home
+                        - discovery
+                        - collection
+                        - notification
+                        - automation
+                        type: string
+                      type: array
+                  required:
+                  - domain
+                  - id
+                  - title
+                  - uses
+                  type: object
+                type: array
+            required:
+            - instance_ref
+            - views
+            type: object
+        required:
+        - spec
+        title: SuyoriSmartView
+        type: object
+    served: true
+    storage: true
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: suyorishelflayouts.suyori.io
+spec:
+  group: suyori.io
+  names:
+    kind: SuyoriShelfLayout
+    plural: suyorishelflayouts
+    shortNames:
+    - ssl
+    singular: suyorishelflayout
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.instance_ref
+      name: Instance
+      type: string
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: Auto-generated derived type for SuyoriShelfLayoutSpec via `CustomResource`
+        properties:
+          spec:
+            description: Specification for declarative presentation shelf layouts (`SuyoriShelfLayout`).
+            properties:
+              instance_ref:
+                description: Name of the target [`SuyoriInstance`] in the same namespace.
+                type: string
+              layouts:
+                description: Placement layouts defining shelves on client surfaces.
+                items:
+                  description: Placement layout grouping shelves for a single screen surface.
+                  properties:
+                    placement:
+                      description: Screen placement surface.
+                      enum:
+                      - home
+                      - anime_home
+                      - shows_home
+                      - movies_home
+                      - discover
+                      type: string
+                    shelves:
+                      description: Ordered shelves rendered on this placement.
+                      items:
+                        description: Single shelf entry inside a placement layout.
+                        properties:
+                          degraded_behavior:
+                            description: Display behavior when a shelf's backing plugin or catalog is degraded.
+                            enum:
+                            - serve_stale
+                            - hide
+                            nullable: true
+                            type: string
+                          empty_behavior:
+                            description: Display behavior when a shelf evaluates to zero items.
+                            enum:
+                            - hide
+                            - show_empty
+                            nullable: true
+                            type: string
+                          exclude_items_from_shelves:
+                            description: Optional list of earlier shelf IDs whose items should be deduplicated out of this shelf.
+                            items:
+                              type: string
+                            type: array
+                          id:
+                            description: Stable shelf identifier (`^[a-z][a-z0-9_-]{1,62}$`).
+                            type: string
+                          max_items:
+                            description: Optional maximum item count (1..=100).
+                            format: uint32
+                            minimum: 0.0
+                            nullable: true
+                            type: integer
+                          source:
+                            anyOf:
+                            - required:
+                              - smart_view_ref
+                            - required:
+                              - catalog_ref
+                            description: Backing SmartView or Catalog source.
+                            properties:
+                              catalog_ref:
+                                description: Identifier of the backing Catalog.
+                                type: string
+                              smart_view_ref:
+                                description: Identifier of the backing SmartView.
+                                type: string
+                            type: object
+                          title:
+                            description: Display title rendered above the shelf.
+                            type: string
+                          visible_to_roles:
+                            description: Optional RBAC roles permitted to see this shelf.
+                            items:
+                              type: string
+                            type: array
+                        required:
+                        - id
+                        - source
+                        - title
+                        type: object
+                      type: array
+                  required:
+                  - placement
+                  - shelves
+                  type: object
+                type: array
+              policy:
+                description: Profile customization policy for the compiled `ShelfBundle`.
+                properties:
+                  allow_profile_overrides:
+                    description: Whether individual profiles may pin, hide, or reorder unlocked shelves.
+                    type: boolean
+                  locked_shelf_ids:
+                    description: Shelf IDs locked by the operator regardless of profile overrides.
+                    items:
+                      type: string
+                    type: array
+                required:
+                - allow_profile_overrides
+                type: object
+            required:
+            - instance_ref
+            - layouts
+            - policy
+            type: object
+        required:
+        - spec
+        title: SuyoriShelfLayout
+        type: object
+    served: true
+    storage: true

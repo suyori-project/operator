@@ -1,10 +1,13 @@
-# Third-Party Notices
+# Third-party notices
 
-`suyori-project/operator` is licensed under `Apache-2.0`.
+`suyori-project/operator` is licensed under `Apache-2.0`. The four embedded Draft 2020-12 schemas in `schemas/v1/` match [Suyori contracts revision 8902fe1](https://github.com/suyori-project/contracts/tree/8902fe18c9101782d743432932774eb36c9f31d7/schemas/v1) (MIT OR Apache-2.0).
 
-Embedded Draft 2020-12 JSON Schemas in `schemas/v1/` are sourced from `suyori-project/contracts` (`MIT OR Apache-2.0`).
+The lockfile records exact dependency versions. Direct Rust dependencies are licensed as follows.
 
-Key direct dependencies (all permissively licensed; enforced via `deny.toml` and `cargo-deny` in CI):
-- `kube`, `k8s-openapi` (Apache-2.0) — Kubernetes client, controller runtime, and OpenAPI object bindings
-- `clap`, `futures`, `serde`, `serde_json`, `serde_norway`, `sha2`, `thiserror` (MIT OR Apache-2.0)
-- `jsonschema`, `schemars`, `tokio`, `tracing`, `tracing-subscriber` (MIT)
+| Packages | License |
+| --- | --- |
+| `kube`, `k8s-openapi` | Apache-2.0 |
+| `clap`, `futures`, `serde`, `serde_json`, `serde_norway`, `sha2`, `thiserror`, `uuid` | MIT OR Apache-2.0 |
+| `axum`, `jsonschema`, `schemars`, `tokio`, `tracing`, `tracing-subscriber` | MIT |
+
+The runtime image uses [Distroless](https://github.com/GoogleContainerTools/distroless). The cluster test uses [kind](https://github.com/kubernetes-sigs/kind) and [kubectl](https://github.com/kubernetes/kubectl) (Apache-2.0), [PostgreSQL](https://www.postgresql.org/about/licence/) and Suyori Core as independent workloads. Those workloads and the test tooling are excluded from the operator image.
