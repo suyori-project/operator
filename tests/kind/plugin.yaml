@@ -10,3 +10,14 @@ spec:
   endpoint: https://plugin.example.test
   secret_files:
     signing_key: file:///run/secrets/notification-config/signing-key
+---
+apiVersion: suyori.io/v1alpha1
+kind: SuyoriPlugin
+metadata:
+  name: search-provider
+spec:
+  instance_ref: example
+  plugin_id: search
+  categories: [indexer]
+  enabled: false
+  endpoint: https://search.example.test

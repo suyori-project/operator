@@ -213,6 +213,14 @@ pub enum AllowedProtocol {
     StoragePath,
 }
 
+/// Search deadline for one configured indexer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct IndexerBudgetSpec {
+    /// Search timeout in milliseconds. A shorter plugin timeout still applies.
+    #[schemars(range(min = 100, max = 120000))]
+    pub timeout_ms: u32,
+}
+
 /// Candidate ranking profile matching `ServerConfig.ranking_profiles.*`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 pub struct RankingProfileSpec {
@@ -222,6 +230,49 @@ pub struct RankingProfileSpec {
     /// Optional upper bound on candidate file size in bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_size_bytes: Option<u64>,
+    /// Reject releases with any listed trait, such as `cam`, `hardsub` or `dv_only`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(inner(regex(pattern = "^[a-z][a-z0-9_.-]{0,63}$")))]
+    pub exclude_tags: Vec<String>,
+    /// Audio language tags in preference order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(inner(regex(pattern = "^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$")))]
+    pub preferred_audio_languages: Vec<String>,
+    /// Subtitle language tags in preference order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(inner(regex(pattern = "^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$")))]
+    pub preferred_subtitle_languages: Vec<String>,
+    /// Release groups in preference order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(inner(length(max = 128), regex(pattern = r"^\S([^\r\n\t]*\S)?$")))]
+    pub preferred_groups: Vec<String>,
+    /// Reject these release groups even when preferred.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(inner(length(max = 128), regex(pattern = r"^\S([^\r\n\t]*\S)?$")))]
+    pub blocked_groups: Vec<String>,
+    /// Inclusive lower bound on known bytes per episode or film.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1))]
+    pub min_episode_size_bytes: Option<u64>,
+    /// Inclusive upper bound per episode or film. The whole-release limit also applies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1))]
+    pub max_episode_size_bytes: Option<u64>,
+    /// Inclusive minimum known bitrate in kilobits per second.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 4294967295_u32))]
+    pub min_bitrate_kbps: Option<u32>,
+    /// Inclusive maximum known bitrate in kilobits per second.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 4294967295_u32))]
+    pub max_bitrate_kbps: Option<u32>,
+    /// Discovery result cache lifetime. Zero disables reuse. Omit for Core's default of 180 seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0, max = 3600))]
+    pub discovery_cache_ttl_seconds: Option<u32>,
+    /// Search deadlines keyed by the plugin ID of an indexer on this instance.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub indexer_budgets: BTreeMap<String, IndexerBudgetSpec>,
     /// Permitted source/delivery protocols.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub allowed_protocols: Vec<AllowedProtocol>,

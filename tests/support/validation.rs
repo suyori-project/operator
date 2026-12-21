@@ -2,6 +2,51 @@
 use super::*;
 
 #[test]
+fn yaml_parse_errors_omit_input_paths() {
+    let malformed = "sample_profile_marker:\n  ? [sample_group_marker]\n  : invalid\n";
+    let error = validate_yaml_document(SchemaKind::ServerConfig, malformed)
+        .expect_err("a list cannot be a JSON object key");
+    assert!(matches!(error, OperatorError::Yaml(_)));
+    for diagnostic in [error.to_string(), format!("{error:?}")] {
+        assert!(diagnostic.contains("config.yaml at line 2, column 5"));
+        assert!(!diagnostic.contains("sample_profile_marker"));
+        assert!(!diagnostic.contains("sample_group_marker"));
+    }
+}
+
+#[test]
+fn duplicate_identifier_diagnostics_omit_input_values() {
+    let instance = sample_ha_instance();
+    let marker = "sample_id_marker";
+    let mut plugins = sample_plugins();
+    for plugin in &mut plugins {
+        plugin.spec.plugin_id = marker.into();
+    }
+    let mut views = sample_smart_views();
+    for view in &mut views[0].spec.views[..2] {
+        view.id = marker.into();
+    }
+    let mut shelves = sample_shelf_layouts();
+    for shelf in &mut shelves[0].spec.layouts[0].shelves[..2] {
+        shelf.id = marker.into();
+    }
+    for result in [
+        compile_instance(&instance, &plugins, &[], &[]),
+        compile_instance(&instance, &[], &views, &[]),
+        compile_instance(&instance, &[], &[], &shelves),
+    ] {
+        let Err(error) = result else {
+            panic!("accepted a duplicate identifier");
+        };
+        assert!(matches!(error, OperatorError::HaTopologyViolation { .. }));
+        for diagnostic in [error.to_string(), format!("{error:?}")] {
+            assert!(diagnostic.contains("duplicate"));
+            assert!(!diagnostic.contains(marker));
+        }
+    }
+}
+
+#[test]
 fn ha_mode_rejects_in_memory_backends_fail_fast() {
     type InfraMutator = fn(&mut InfrastructureSpec);
     let subsystems: [(&str, InfraMutator); 4] = [

@@ -56,6 +56,10 @@ A `SuyoriInstance` name must be a DNS label of at most 42 characters. Optional r
 - `SuyoriSmartView` defines views for `smart-views.yaml`.
 - `SuyoriShelfLayout` defines shelf layouts and profile override policy for `shelves.yaml`.
 
+Configure release filters and ordered preferences under `spec.ranking_profiles.<name>` on the instance. Use `discovery_cache_ttl_seconds: 0` to disable reuse. Each `indexer_budgets` key must match the `plugin_id` of an indexer on that instance. A disabled indexer can keep its budget. Remove its budget before deleting the registration.
+
+Set a SmartView's `builtin` to `sequels_you_missed` for aired sequels of completed or fully watched entries in the same domain. The operator preserves the older `missed_sequels` and `sequels_missed` presets.
+
 Use `file:///run/secrets/<secret-name>/<key>` for plugin `secret_files`, infrastructure `auth_file` and identity `scim_bearer_token_file`. For example, `file:///run/secrets/notifications/signing-key` mounts just the `signing-key` key from `notifications`. Only referenced keys are projected, read-only, into the Core container. The `postgres` and `security` directories and the two referenced Secrets are reserved. Keep credentials out of inline configuration, endpoints and plugin options. These fields appear in a ConfigMap.
 
 ## Operate and remove
@@ -68,7 +72,8 @@ For the example, `suyori-example-public` exposes Core on 8080. The `suyori-examp
 
 - A change to compiled configuration rolls the Core Deployment. Secret contents are outside the configuration hash. Plan an explicit Core restart for changes read at startup.
 - Compare `status.observed_generation` with `metadata.generation` when checking a rollout. `Ready` requires the Deployment to have observed its current generation with all requested replicas updated, available and ready.
-- `InvalidConfig` preserves the last compiled configuration. Check the instance and its references. HA mode rejects in-memory backends. `OwnershipConflict` means a required object name is occupied by a different owner or an object is terminating.
+- `InvalidConfig` preserves the last compiled configuration. For schema errors, check `status.message` for the document and failing rule. Match that rule to the instance and its references. HA mode rejects in-memory backends.
+- `OwnershipConflict` means a required object name is occupied by a different owner or an object is terminating.
 
 Delete instances and wait for deletion **before** removing the manager or its Role. The `suyori.io/cleanup` finalizer waits for the owned Deployment to terminate, then removes the owned Services, ConfigMap and NetworkPolicy. The database, Secrets and separately submitted custom resources remain. Only uninstall cluster-wide CRDs after every namespace has finished cleanup.
 
@@ -76,7 +81,7 @@ Delete instances and wait for deletion **before** removing the manager or its Ro
 
 ```bash
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 cargo deny check
 cargo run --locked -- crds | cmp - config/crd/suyori.io.yaml

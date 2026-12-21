@@ -66,6 +66,8 @@ pub enum SmartViewBuiltin {
     MissedSequels,
     /// Alternate spelling of `missed_sequels` preserved when rendering the bundle.
     SequelsMissed,
+    /// Aired same-domain sequels of finished entries, including planned and unadded sequels.
+    SequelsYouMissed,
     /// Library entries marked as planned for viewing.
     PlanToWatch,
 }

@@ -105,6 +105,7 @@ pub(super) fn compile_server_config(
         violations.sort();
         return Err(OperatorError::HaTopologyViolation { violations });
     }
+    check_ranking_profiles(&instance.spec.ranking_profiles, plugins)?;
 
     let presentation = if has_smart_views || has_shelves {
         Some(CompiledPresentationSection {
@@ -235,12 +236,49 @@ fn check_ha_and_topology(instance: &SuyoriInstance, violations: &mut Vec<String>
 
 fn check_unique_plugin_ids(plugins: &[&SuyoriPlugin], violations: &mut Vec<String>) {
     let mut seen = BTreeSet::new();
-    for plugin in plugins {
+    for (index, plugin) in plugins.iter().enumerate() {
         if !seen.insert(plugin.spec.plugin_id.as_str()) {
-            violations.push(format!(
-                "semantic: duplicate plugin_id '{}'",
-                plugin.spec.plugin_id
+            violations.push(format!("semantic: duplicate plugin_id at plugins[{index}]"));
+        }
+    }
+}
+
+fn check_ranking_profiles(
+    profiles: &BTreeMap<String, RankingProfileSpec>,
+    plugins: &[&SuyoriPlugin],
+) -> Result<(), OperatorError> {
+    // A disabled indexer is still configured and may have a budget ready for re-enabling.
+    let indexers: BTreeSet<_> = plugins
+        .iter()
+        .filter(|plugin| plugin.spec.categories.contains(&PluginCategory::Indexer))
+        .map(|plugin| plugin.spec.plugin_id.as_str())
+        .collect();
+    for profile in profiles.values() {
+        if let (Some(min), Some(max)) = (
+            profile.min_episode_size_bytes,
+            profile.max_episode_size_bytes,
+        ) && min > max
+        {
+            return Err(OperatorError::InvalidInstance(
+                "A ranking profile's min_episode_size_bytes exceeds max_episode_size_bytes".into(),
+            ));
+        }
+        if let (Some(min), Some(max)) = (profile.min_bitrate_kbps, profile.max_bitrate_kbps)
+            && min > max
+        {
+            return Err(OperatorError::InvalidInstance(
+                "A ranking profile's min_bitrate_kbps exceeds max_bitrate_kbps".into(),
+            ));
+        }
+        if profile
+            .indexer_budgets
+            .keys()
+            .any(|id| !indexers.contains(id.as_str()))
+        {
+            return Err(OperatorError::InvalidInstance(
+                "Each indexer_budgets key must name an indexer on this instance".into(),
             ));
         }
     }
+    Ok(())
 }
