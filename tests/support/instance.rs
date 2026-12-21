@@ -80,6 +80,7 @@ pub(super) fn sample_ha_instance() -> SuyoriInstance {
                 ("verified_hash".to_owned(), 5000),
                 ("dual_audio".to_owned(), 500),
             ]),
+            ..Default::default()
         },
     );
 

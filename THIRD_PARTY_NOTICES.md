@@ -1,6 +1,6 @@
 # Third-party notices
 
-`suyori-project/operator` is licensed under `Apache-2.0`. The four embedded Draft 2020-12 schemas in `schemas/v1/` match [Suyori contracts revision 8902fe1](https://github.com/suyori-project/contracts/tree/8902fe18c9101782d743432932774eb36c9f31d7/schemas/v1) (MIT OR Apache-2.0).
+`suyori-project/operator` is licensed under `Apache-2.0`. The four embedded Draft 2020-12 schemas in `schemas/v1/` match [Suyori contracts revision 1da58f6](https://github.com/suyori-project/contracts/tree/1da58f62462708196bfebe18868fb7ef7be78227/schemas/v1) (MIT OR Apache-2.0).
 
 The lockfile records exact dependency versions. Direct Rust dependencies are licensed as follows.
 

@@ -105,16 +105,16 @@ pub fn validate_json_value(kind: SchemaKind, value: &Value) -> Result<(), Operat
     let validator = kind.validator()?;
     let mut errors: Vec<String> = validator
         .iter_errors(value)
-        .map(|err| {
-            let loc = err.instance_path().to_string();
-            let loc_display = if loc.is_empty() { "<root>" } else { &loc };
-            format!("schema[{loc_display}]: {err}")
-        })
+        // Instance paths can contain user-defined map keys and validator
+        // messages can quote entire values. Follow references in the schema
+        // so shared rules still identify the field that uses them.
+        .map(|err| format!("violated schema rule {}", err.evaluation_path()))
         .collect();
     if errors.is_empty() {
         return Ok(());
     }
     errors.sort();
+    errors.dedup();
     Err(OperatorError::SchemaValidationFailed {
         document: kind.document_name(),
         errors,
@@ -123,6 +123,18 @@ pub fn validate_json_value(kind: SchemaKind, value: &Value) -> Result<(), Operat
 
 /// Parse a YAML document and validate it against the specified embedded Draft 2020-12 schema.
 pub fn validate_yaml_document(kind: SchemaKind, yaml: &str) -> Result<(), OperatorError> {
-    let value: Value = serde_norway::from_str(yaml)?;
+    let value: Value = serde_norway::from_str(yaml).map_err(|err| {
+        // The parser's path also contains keys from the submitted document.
+        let document = kind.document_name();
+        let message = match err.location() {
+            Some(loc) => format!(
+                "invalid {document} at line {}, column {}",
+                loc.line(),
+                loc.column()
+            ),
+            None => format!("invalid {document}"),
+        };
+        OperatorError::Yaml(serde::de::Error::custom(message))
+    })?;
     validate_json_value(kind, &value)
 }

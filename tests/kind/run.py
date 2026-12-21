@@ -40,6 +40,21 @@ def run(cluster, core_image):
     spec["infrastructure"]["distributed_cache"]["auth_file"] = (
         "file:///run/secrets/infra-config/backend"
     )
+    spec["ranking_profiles"] = {
+        "living_room": {
+            "exclude_tags": ["cam", "dv_only"],
+            "preferred_audio_languages": ["ja", "en-US"],
+            "preferred_subtitle_languages": ["tr", "en"],
+            "preferred_groups": ["Studio Two", "Collective"],
+            "blocked_groups": ["Other"],
+            "min_episode_size_bytes": 1048576,
+            "max_episode_size_bytes": 8589934592,
+            "min_bitrate_kbps": 100,
+            "max_bitrate_kbps": 20000,
+            "discovery_cache_ttl_seconds": 0,
+            "indexer_budgets": {"search": {"timeout_ms": 1800}},
+        }
+    }
     if core_image:
         spec["image"] = core_image
     cluster.kubectl("apply", "--server-side", "-f", "-", stdin=json.dumps(instance))
@@ -49,6 +64,7 @@ def run(cluster, core_image):
         timeout=240,
     )
     checks.validate(cluster, digest, core_image)
+    checks.ranking(cluster, digest, spec["ranking_profiles"])
     cluster.kubectl("delete", "pod", leader, "--wait=false")
     wait(
         "leader replacement and recovery", lambda: checks.healthy_pair(cluster, leader)

@@ -46,26 +46,9 @@ pub(super) fn invalid(instance: &SuyoriInstance, error: &OperatorError) -> Suyor
     } else {
         InstancePhase::InvalidConfig
     };
-    let message = match error {
-        OperatorError::OwnershipConflict => {
-            "A managed resource name is already in use by a different owner or terminating"
-        }
-        OperatorError::HaTopologyViolation { .. } => {
-            "Invalid HA topology, duplicate identifier or conflicting layout"
-        }
-        OperatorError::SchemaValidationFailed { .. } => {
-            "The compiled document violates its Suyori v1 schema"
-        }
-        OperatorError::InvalidPorts { .. } => {
-            "The public and ops ports must be distinct and nonzero"
-        }
-        OperatorError::InvalidReplicas(_) => "The replica count cannot be negative",
-        OperatorError::InvalidInstance(reason) => reason.as_str(),
-        _ => "Unable to compile the requested configuration",
-    };
     SuyoriInstanceStatus {
         phase,
-        message: Some(message.to_owned()),
+        message: Some(rejection_message(error)),
         observed_generation: instance.metadata.generation,
         config_sha256: instance
             .status
@@ -77,6 +60,32 @@ pub(super) fn invalid(instance: &SuyoriInstance, error: &OperatorError) -> Suyor
             .map(|s| s.ready_replicas)
             .unwrap_or_default(),
     }
+}
+
+fn rejection_message(error: &OperatorError) -> String {
+    let reason = match error {
+        OperatorError::OwnershipConflict => {
+            "A managed resource name is already in use by a different owner or terminating"
+        }
+        OperatorError::HaTopologyViolation { .. } => {
+            "Invalid HA topology, duplicate identifier or conflicting layout"
+        }
+        OperatorError::SchemaValidationFailed { document, errors } => {
+            // The validator reports only paths in the embedded schema. Limit
+            // status to the first failing rule even for very large profiles.
+            if let Some(rule) = errors.first() {
+                return format!("{document} {rule}");
+            }
+            "The compiled document violates its Suyori v1 schema"
+        }
+        OperatorError::InvalidPorts { .. } => {
+            "The public and ops ports must be distinct and nonzero"
+        }
+        OperatorError::InvalidReplicas(_) => "The replica count cannot be negative",
+        OperatorError::InvalidInstance(reason) => reason.as_str(),
+        _ => "Unable to compile the requested configuration",
+    };
+    reason.to_owned()
 }
 
 pub(super) async fn write(

@@ -10,6 +10,11 @@ spec:
       domain: mixed
       uses: [home]
       builtin: continue_watching
+    - id: new_sequels
+      title: Sequels you missed
+      domain: anime
+      uses: [home]
+      builtin: sequels_you_missed
 ---
 apiVersion: suyori.io/v1alpha1
 kind: SuyoriShelfLayout
@@ -26,4 +31,9 @@ spec:
           title: Recently played
           source:
             smart_view_ref: continue_watching
+          max_items: 10
+        - id: missed
+          title: Sequels you missed
+          source:
+            smart_view_ref: new_sequels
           max_items: 10

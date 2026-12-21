@@ -180,6 +180,78 @@ def validate(cluster, digest, core_image):
     )
 
 
+def ranking(cluster, digest, profiles):
+    instance = cluster.resource("suyoriinstance", "example")
+    assert instance["spec"]["ranking_profiles"] == profiles
+    config = cluster.resource("configmap", "suyori-example-config")["data"]
+    assert "builtin: sequels_you_missed" in config["smart-views.yaml"]
+    assert "smart_view_ref: new_sequels" in config["shelves.yaml"]
+    assert "discovery_cache_ttl_seconds: 0" in config["config.yaml"]
+    assert "timeout_ms: 1800" in config["config.yaml"]
+
+    def rollout():
+        deployment = cluster.resource("deployment", "suyori-example-core")
+        metadata = deployment["metadata"]
+        return metadata["uid"], metadata["generation"]
+
+    original = rollout()
+
+    def invalid(field):
+        current = cluster.resource("suyoriinstance", "example")
+        status = current["status"]
+        if status["observed_generation"] != current["metadata"]["generation"]:
+            return False
+        assert status["phase"] == "InvalidConfig"
+        assert field in status["message"]
+        assert status["config_sha256"] == digest and status["ready_replicas"] == 1
+        assert cluster.resource("configmap", "suyori-example-config")["data"] == config
+        assert rollout() == original
+        return status
+
+    def patch(values):
+        cluster.patch(
+            "suyoriinstance",
+            "example",
+            {"spec": {"ranking_profiles": {"living_room": values}}},
+        )
+
+    # Duplicates pass Kubernetes admission but fail the compiled schema.
+    # Inspect the actual status and both controllers' logs without printing them.
+    marker = "sample_group_marker"
+
+    def logged_rejection():
+        messages = [cluster.kubectl("logs", pod) for pod in operator_pods(cluster)]
+        assert len(messages) == 2
+        for message in messages:
+            assert marker not in message and "living_room" not in message
+        return any("configuration rejected" in message for message in messages)
+
+    patch({"preferred_groups": [marker, marker]})
+    status = wait("duplicate preferences rejected", lambda: invalid("schema"))
+    assert marker not in json.dumps(status)
+    assert "living_room" not in status["message"]
+    for part in ("config.yaml", "preferred_groups", "uniqueItems"):
+        assert part in status["message"]
+    wait("input omitted from controller logs", logged_rejection)
+    patch({"preferred_groups": profiles["living_room"]["preferred_groups"]})
+    wait("preference recovery", lambda: ready(cluster) == digest)
+
+    for field, value, label in [
+        ("min_bitrate_kbps", 20001, "inverted bitrate bounds"),
+        ("min_episode_size_bytes", 8589934593, "inverted episode size bounds"),
+    ]:
+        patch({field: value})
+        wait(f"{label} rejected", lambda field=field: invalid(field))
+        patch({field: profiles["living_room"][field]})
+        wait("ranking profile recovery", lambda: ready(cluster) == digest)
+
+    for plugin in ["notifications", "missing"]:
+        patch({"indexer_budgets": {plugin: {"timeout_ms": 1000}}})
+        wait(f"budget for {plugin} rejected", lambda: invalid("indexer_budgets"))
+        patch({"indexer_budgets": {plugin: None}})
+        wait("indexer budget recovery", lambda: ready(cluster) == digest)
+
+
 def recover(cluster, digest):
     def update(backend, port):
         cluster.patch(

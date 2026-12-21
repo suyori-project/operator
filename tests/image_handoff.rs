@@ -6,6 +6,9 @@ use suyori_operator::{
     SchemaKind, SuyoriInstance, SuyoriSmartView, compile_instance, validate_json_value,
 };
 
+#[path = "support/ranking.rs"]
+mod ranking;
+
 fn resource() -> Value {
     json!({
         "apiVersion": "suyori.io/v1alpha1",
@@ -103,6 +106,9 @@ fn smart_view_builtins_match_the_contract_and_round_trip_through_the_config_map(
     let declared = &properties["spec"]["properties"]["views"]["items"]["properties"]["builtin"];
     let builtins = declared["enum"].as_array().expect("CRD builtins");
     assert_eq!(builtins.len(), names.len());
+    for preset in ["missed_sequels", "sequels_missed", "sequels_you_missed"] {
+        assert!(names.contains(&json!(preset)));
+    }
 
     let instance: SuyoriInstance = serde_json::from_value(resource()).expect("valid instance");
     for name in names {

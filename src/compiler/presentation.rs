@@ -40,7 +40,10 @@ pub(super) fn compile_smart_views(
     for sv in smart_views {
         for view in &sv.spec.views {
             if !seen_ids.insert(view.id.as_str()) {
-                duplicates.push(format!("semantic: duplicate smart view id '{}'", view.id));
+                duplicates.push(format!(
+                    "semantic: duplicate smart view id at views[{}]",
+                    views.len()
+                ));
             }
             views.push(view);
         }
@@ -89,17 +92,16 @@ pub(super) fn compile_shelf_layouts(
         for layout in &sl.spec.layouts {
             if !seen_placements.insert(layout.placement) {
                 violations.push(format!(
-                    "semantic: duplicate shelf layout placement '{}'",
-                    layout.placement.as_str()
+                    "semantic: duplicate shelf layout placement at layouts[{}]",
+                    layouts.len()
                 ));
             }
             let mut seen_shelves = BTreeSet::new();
-            for shelf in &layout.shelves {
+            for (index, shelf) in layout.shelves.iter().enumerate() {
                 if !seen_shelves.insert(shelf.id.as_str()) {
                     violations.push(format!(
-                        "semantic: duplicate shelf id '{}' in placement '{}'",
-                        shelf.id,
-                        layout.placement.as_str()
+                        "semantic: duplicate shelf id at layouts[{}].shelves[{index}]",
+                        layouts.len()
                     ));
                 }
             }

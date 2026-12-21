@@ -233,6 +233,35 @@ async fn guarded_ssa_orders_isolation_first_and_requires_a_current_rollout() {
 }
 
 #[tokio::test]
+async fn schema_status_names_the_rule_without_echoing_the_profile_or_values() {
+    let mut input = instance();
+    input.spec.ranking_profiles.insert(
+        "sample_profile_marker".into(),
+        RankingProfileSpec {
+            preferred_groups: vec!["sample_group_marker".into(); 2],
+            ..Default::default()
+        },
+    );
+    let (result, calls) = run(input, StateOfChild::Owned).await;
+    assert!(matches!(
+        result,
+        Err(OperatorError::SchemaValidationFailed { .. })
+    ));
+    let writes: Vec<_> = calls.iter().filter(|r| r.verb != Method::GET).collect();
+    assert_eq!(writes.len(), 1);
+    assert!(writes[0].target.path().ends_with("/status"));
+    let status = &writes[0].body["status"];
+    assert_eq!(status["phase"], "InvalidConfig");
+    assert_eq!(status["observed_generation"], 5);
+    let message = status["message"].as_str().expect("diagnostic");
+    assert!(message.contains("config.yaml"));
+    assert!(message.contains("preferred_groups"));
+    assert!(message.contains("uniqueItems"));
+    assert!(!message.contains("sample_profile_marker"));
+    assert!(!message.contains("sample_group_marker"));
+}
+
+#[tokio::test]
 async fn rejects_foreign_objects_and_invalid_ha_without_touching_workloads() {
     let mut invalid = instance();
     invalid.spec.infrastructure.event_bus.backend = InfraBackendKind::InMemory;
