@@ -15,7 +15,7 @@ use k8s_openapi::apimachinery::pkg::apis::meta::v1::{LabelSelector, ObjectMeta, 
 use k8s_openapi::apimachinery::pkg::{api::resource::Quantity, util::intstr::IntOrString};
 use std::collections::BTreeMap;
 
-fn amounts(spec: &ComputeSpec) -> BTreeMap<String, Quantity> {
+pub(super) fn amounts(spec: &ComputeSpec) -> BTreeMap<String, Quantity> {
     BTreeMap::from([
         ("cpu".to_owned(), Quantity(format!("{}m", spec.cpu_millis))),
         (
@@ -55,6 +55,29 @@ pub(super) fn build_deployment(
         config_sha256.to_owned(),
     )]);
 
+    let mut ports = vec![
+        ContainerPort {
+            name: Some("public".to_owned()),
+            container_port: i32::from(instance.spec.public_port),
+            protocol: Some("TCP".to_owned()),
+            ..ContainerPort::default()
+        },
+        ContainerPort {
+            name: Some("ops".to_owned()),
+            container_port: i32::from(instance.spec.ops_port),
+            protocol: Some("TCP".to_owned()),
+            ..ContainerPort::default()
+        },
+    ];
+    if let Some(ref relay) = instance.spec.media_relay {
+        ports.push(ContainerPort {
+            name: Some("relay-control".to_owned()),
+            container_port: i32::from(relay.control_port),
+            protocol: Some("TCP".to_owned()),
+            ..ContainerPort::default()
+        });
+    }
+
     let container = Container {
         name: "core".to_owned(),
         image: Some(instance.spec.image.clone()),
@@ -62,20 +85,7 @@ pub(super) fn build_deployment(
             "--config".to_owned(),
             format!("{CONFIG_MOUNT_PATH}/config.yaml"),
         ]),
-        ports: Some(vec![
-            ContainerPort {
-                name: Some("public".to_owned()),
-                container_port: i32::from(instance.spec.public_port),
-                protocol: Some("TCP".to_owned()),
-                ..ContainerPort::default()
-            },
-            ContainerPort {
-                name: Some("ops".to_owned()),
-                container_port: i32::from(instance.spec.ops_port),
-                protocol: Some("TCP".to_owned()),
-                ..ContainerPort::default()
-            },
-        ]),
+        ports: Some(ports),
         security_context: Some(SecurityContext {
             allow_privilege_escalation: Some(false),
             capabilities: Some(Capabilities {

@@ -101,6 +101,13 @@ spec:
                       minimum: 0.0
                       nullable: true
                       type: integer
+                    max_failover_attempts:
+                      description: Maximum candidate resolution and failover attempts permitted per `ResolvePlayback` request (`1..=20`).
+                      format: uint32
+                      maximum: 20.0
+                      minimum: 1.0
+                      nullable: true
+                      type: integer
                     max_video_bitrate_kbps:
                       description: Optional upper bound in kilobits per second for video transcoding workers.
                       format: uint32
@@ -109,7 +116,9 @@ spec:
                       nullable: true
                       type: integer
                     prefer_direct_redirect:
-                      description: Prefer direct redirect/URL playback whenever client capabilities permit.
+                      description: |-
+                        Deprecated in v1.1: Core mediates all client delivery through `/media/` using
+                        `DELIVERY_MODE_DIRECT_STREAM`. Retained for v1.0 schema compatibility.
                       nullable: true
                       type: boolean
                     preferred_hw_accel:
@@ -139,6 +148,13 @@ spec:
                       description: Preserve HDR metadata during delivery.
                       nullable: true
                       type: boolean
+                    resolution_deadline_ms:
+                      description: Total wall-clock budget in milliseconds for a single `ResolvePlayback` negotiation sequence (`100..=120000`).
+                      format: uint32
+                      maximum: 120000.0
+                      minimum: 100.0
+                      nullable: true
+                      type: integer
                   type: object
                 description: Named playback delivery policies.
                 type: object
@@ -443,6 +459,192 @@ spec:
                       type: object
                     type: array
                 type: object
+              media_relay:
+                description: Optional managed `suyori-media-relay` deployment, isolated control listener, and HPA.
+                nullable: true
+                properties:
+                  autoscaling:
+                    description: Optional `autoscaling/v2` `HorizontalPodAutoscaler` targeting the `media-relay` Deployment.
+                    nullable: true
+                    properties:
+                      max_replicas:
+                        description: Maximum number of `media-relay` replicas (`>= min_replicas`).
+                        format: int32
+                        minimum: 1.0
+                        type: integer
+                      min_replicas:
+                        description: Minimum number of `media-relay` replicas (`>= 1`).
+                        format: int32
+                        minimum: 1.0
+                        type: integer
+                      target_cpu_utilization_percentage:
+                        description: Target average CPU utilization percentage (`1..=100`). Defaults to `75` when neither target is set.
+                        format: int32
+                        maximum: 100.0
+                        minimum: 1.0
+                        nullable: true
+                        type: integer
+                      target_memory_utilization_percentage:
+                        description: Optional target average memory utilization percentage (`1..=100`).
+                        format: int32
+                        maximum: 100.0
+                        minimum: 1.0
+                        nullable: true
+                        type: integer
+                    required:
+                    - max_replicas
+                    - min_replicas
+                    type: object
+                  control_endpoint:
+                    description: |-
+                      Optional internal ConnectRPC endpoint used by `media-relay` to call Core's `RelayControlService`.
+                      Defaults to `http://suyori-<instance>-relay-control:<control_port>`.
+                    nullable: true
+                    type: string
+                  control_port:
+                    default: 9091
+                    description: Isolated internal listener port on Core serving `RelayControlService` (defaults to `9091`).
+                    format: uint16
+                    maximum: 65535.0
+                    minimum: 0.0
+                    type: integer
+                  image:
+                    description: Container image for `suyori-media-relay` (prefer a digest-pinned image reference).
+                    type: string
+                  internal_base_url:
+                    description: |-
+                      Optional internal HTTP(S) base URL for server-side consumers such as transform workers.
+                      Defaults to `http://suyori-<instance>-media-relay:<port>/media`.
+                    nullable: true
+                    type: string
+                  max_concurrent_streams:
+                    description: Optional maximum concurrent streams enforced per `media-relay` replica.
+                    format: uint32
+                    minimum: 1.0
+                    nullable: true
+                    type: integer
+                  port:
+                    default: 8082
+                    description: HTTP listener port exposed by `media-relay` for `/media/`, probes, and metrics (defaults to `8082`).
+                    format: uint16
+                    maximum: 65535.0
+                    minimum: 0.0
+                    type: integer
+                  public_base_url:
+                    description: Public HTTP(S) base URL or root-relative path prefix (for example `/media` or `https://media.example.org/media`).
+                    type: string
+                  replicas:
+                    default: 1
+                    description: Desired `media-relay` pod replicas when `autoscaling` is omitted.
+                    format: int32
+                    type: integer
+                  resources:
+                    default:
+                      limits:
+                        cpu_millis: 1000
+                        memory_mib: 512
+                      requests:
+                        cpu_millis: 100
+                        memory_mib: 128
+                    description: Container CPU and memory requests and limits for `media-relay`.
+                    properties:
+                      limits:
+                        description: Runtime limits, at least as large as the corresponding requests.
+                        properties:
+                          cpu_millis:
+                            description: Positive CPU allocation in millicores.
+                            format: uint32
+                            minimum: 0.0
+                            type: integer
+                          memory_mib:
+                            description: Positive memory allocation in mebibytes.
+                            format: uint32
+                            minimum: 0.0
+                            type: integer
+                        required:
+                        - cpu_millis
+                        - memory_mib
+                        type: object
+                      requests:
+                        description: Scheduling requirements.
+                        properties:
+                          cpu_millis:
+                            description: Positive CPU allocation in millicores.
+                            format: uint32
+                            minimum: 0.0
+                            type: integer
+                          memory_mib:
+                            description: Positive memory allocation in mebibytes.
+                            format: uint32
+                            minimum: 0.0
+                            type: integer
+                        required:
+                        - cpu_millis
+                        - memory_mib
+                        type: object
+                    required:
+                    - limits
+                    - requests
+                    type: object
+                  revocation:
+                    description: Active cross-replica revocation stream heartbeat, replay, and fail-closed settings.
+                    nullable: true
+                    properties:
+                      fail_closed:
+                        description: Reject cached grants once `staleness_window_seconds` elapses without a live stream.
+                        nullable: true
+                        type: boolean
+                      heartbeat_seconds:
+                        description: Interval in seconds between `WatchRevocations` liveness heartbeats emitted by Core (`1..=300`).
+                        format: uint32
+                        maximum: 300.0
+                        minimum: 1.0
+                        nullable: true
+                        type: integer
+                      replay_buffer_size:
+                        description: Recent revocation events retained by Core for reconnecting replicas (`64..=100000`).
+                        format: uint32
+                        maximum: 100000.0
+                        minimum: 64.0
+                        nullable: true
+                        type: integer
+                      staleness_window_seconds:
+                        description: Maximum seconds without a heartbeat before `media-relay` treats cached grants as stale (`5..=3600`).
+                        format: uint32
+                        maximum: 3600.0
+                        minimum: 5.0
+                        nullable: true
+                        type: integer
+                    type: object
+                  ticket_signing_secret_ref:
+                    description: Kubernetes Secret providing the shared ticket signing key and optional control auth token.
+                    properties:
+                      control_auth_token_key:
+                        description: Optional Secret key holding the bearer token authenticating `media-relay` requests to Core.
+                        nullable: true
+                        type: string
+                      name:
+                        description: Kubernetes Secret name. Must be distinct from the PostgreSQL and security Secrets.
+                        type: string
+                      ticket_signing_key:
+                        default: ticket-signing-key
+                        description: Secret key holding the shared ticket signing key (defaults to `ticket-signing-key`).
+                        type: string
+                    required:
+                    - name
+                    type: object
+                  ticket_ttl_seconds:
+                    description: Lifetime in seconds for opaque signed `/media/` tickets (`5..=86400`).
+                    format: uint32
+                    maximum: 86400.0
+                    minimum: 5.0
+                    nullable: true
+                    type: integer
+                required:
+                - image
+                - public_base_url
+                - ticket_signing_secret_ref
+                type: object
               metadata:
                 description: Optional metadata caching and per-domain field precedence configuration.
                 nullable: true
@@ -468,6 +670,11 @@ spec:
                             type: array
                           episodes:
                             description: Ordered plugin IDs for episode guide resolution.
+                            items:
+                              type: string
+                            type: array
+                          numbering:
+                            description: Ordered metadata plugin IDs establishing canonical episode numbering anchors for this domain.
                             items:
                               type: string
                             type: array
@@ -501,6 +708,11 @@ spec:
                             items:
                               type: string
                             type: array
+                          numbering:
+                            description: Ordered metadata plugin IDs establishing canonical episode numbering anchors for this domain.
+                            items:
+                              type: string
+                            type: array
                           relations:
                             description: Ordered plugin IDs for franchise/relation graph resolution.
                             items:
@@ -528,6 +740,11 @@ spec:
                             type: array
                           episodes:
                             description: Ordered plugin IDs for episode guide resolution.
+                            items:
+                              type: string
+                            type: array
+                          numbering:
+                            description: Ordered metadata plugin IDs establishing canonical episode numbering anchors for this domain.
                             items:
                               type: string
                             type: array

@@ -105,7 +105,8 @@ pub enum HwAccelKind {
 /// Playback delivery policy matching `ServerConfig.delivery_policies.*`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 pub struct DeliveryPolicySpec {
-    /// Prefer direct redirect/URL playback whenever client capabilities permit.
+    /// Deprecated in v1.1: Core mediates all client delivery through `/media/` using
+    /// `DELIVERY_MODE_DIRECT_STREAM`. Retained for v1.0 schema compatibility.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prefer_direct_redirect: Option<bool>,
     /// Allow lossless container remuxing.
@@ -139,6 +140,14 @@ pub struct DeliveryPolicySpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1, max = 4294967295_u32))]
     pub max_video_bitrate_kbps: Option<u32>,
+    /// Maximum candidate resolution and failover attempts permitted per `ResolvePlayback` request (`1..=20`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 20))]
+    pub max_failover_attempts: Option<u32>,
+    /// Total wall-clock budget in milliseconds for a single `ResolvePlayback` negotiation sequence (`100..=120000`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 100, max = 120000))]
+    pub resolution_deadline_ms: Option<u32>,
 }
 
 /// Operator policy bindings replacing role defaults for a profile (`profile_policy_overrides.*`).

@@ -99,6 +99,8 @@ pub(super) fn sample_ha_instance() -> SuyoriInstance {
             preferred_hw_accel: vec![HwAccelKind::None],
             max_concurrent_transforms: Some(2),
             max_video_bitrate_kbps: None,
+            max_failover_attempts: None,
+            resolution_deadline_ms: None,
         },
     );
 
@@ -148,6 +150,7 @@ pub(super) fn sample_ha_instance() -> SuyoriInstance {
                         titles: vec!["metadata_anilist".to_owned()],
                         synopses: vec!["metadata_anilist".to_owned()],
                         episodes: vec!["metadata_anilist".to_owned()],
+                        numbering: Vec::new(),
                         relations: vec!["metadata_anilist".to_owned()],
                         artwork: vec!["metadata_anilist".to_owned()],
                     }),
@@ -171,6 +174,7 @@ pub(super) fn sample_ha_instance() -> SuyoriInstance {
             profile_policy_overrides: BTreeMap::new(),
             client_variants: Vec::new(),
             prewarm_threshold_percent: None,
+            media_relay: None,
         },
     );
     instance.metadata = ObjectMeta {

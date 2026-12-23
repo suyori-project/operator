@@ -1,12 +1,15 @@
 //! Public ServerConfig projection and topology checks.
 
-use super::{POSTGRES_SECRET_MOUNT_PATH, SECURITY_SECRET_MOUNT_PATH};
+use super::media_relay::{default_relay_control_endpoint, default_relay_internal_base_url};
+use super::{
+    MEDIA_RELAY_SECRET_MOUNT_PATH, POSTGRES_SECRET_MOUNT_PATH, SECURITY_SECRET_MOUNT_PATH,
+};
 use crate::OperatorError;
 use crate::crds::{
     CircuitBreakerSpec, ClientVariantSpec, DeliveryPolicySpec, IdentitySpec, InfraBackendKind,
-    InfrastructureSpec, LibrarySyncSpec, MetadataSpec, OutboxQueueBackend, PluginCategory,
-    PluginOpaqueConfig, PolicyBindingSpec, PostgresTlsMode, RankingProfileSpec, SuyoriInstance,
-    SuyoriPlugin,
+    InfrastructureSpec, LibrarySyncSpec, MediaRelayRevocationSpec, MetadataSpec,
+    OutboxQueueBackend, PluginCategory, PluginOpaqueConfig, PolicyBindingSpec, PostgresTlsMode,
+    RankingProfileSpec, SuyoriInstance, SuyoriPlugin,
 };
 use crate::schema::{SchemaKind, validate_json_value, validate_yaml_document};
 use serde::Serialize;
@@ -20,6 +23,8 @@ struct CompiledServerConfig<'a> {
     server: CompiledServerSection<'a>,
     database: CompiledDatabaseSection,
     security: CompiledSecuritySection,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    media_relay: Option<CompiledMediaRelaySection<'a>>,
     infrastructure: &'a InfrastructureSpec,
     plugins: Vec<CompiledPluginEntry<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -77,6 +82,21 @@ struct CompiledPostgresSection {
 struct CompiledSecuritySection {
     token_encryption_key_file: String,
     session_signing_key_file: String,
+}
+
+#[derive(Debug, Serialize)]
+struct CompiledMediaRelaySection<'a> {
+    public_base_url: &'a str,
+    internal_base_url: String,
+    control_listen: String,
+    control_endpoint: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    control_auth_token_file: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ticket_ttl_seconds: Option<u32>,
+    ticket_signing_key_file: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    revocation: Option<&'a MediaRelayRevocationSpec>,
 }
 
 #[derive(Debug, Serialize)]
@@ -161,6 +181,39 @@ pub(super) fn compile_server_config(
         })
         .collect();
 
+    let instance_name = instance.metadata.name.as_deref().unwrap_or("");
+    let media_relay = instance
+        .spec
+        .media_relay
+        .as_ref()
+        .map(|relay| CompiledMediaRelaySection {
+            public_base_url: &relay.public_base_url,
+            internal_base_url: relay
+                .internal_base_url
+                .as_deref()
+                .map(str::to_owned)
+                .unwrap_or_else(|| default_relay_internal_base_url(instance_name, relay.port)),
+            control_listen: format!("0.0.0.0:{}", relay.control_port),
+            control_endpoint: relay
+                .control_endpoint
+                .as_deref()
+                .map(str::to_owned)
+                .unwrap_or_else(|| {
+                    default_relay_control_endpoint(instance_name, relay.control_port)
+                }),
+            control_auth_token_file: relay
+                .ticket_signing_secret_ref
+                .control_auth_token_key
+                .as_deref()
+                .map(|key| format!("file://{MEDIA_RELAY_SECRET_MOUNT_PATH}/{key}")),
+            ticket_ttl_seconds: relay.ticket_ttl_seconds,
+            ticket_signing_key_file: format!(
+                "file://{MEDIA_RELAY_SECRET_MOUNT_PATH}/{}",
+                relay.ticket_signing_secret_ref.ticket_signing_key
+            ),
+            revocation: relay.revocation.as_ref(),
+        });
+
     let server_cfg = CompiledServerConfig {
         api_version: "suyori.io/v1",
         kind: "ServerConfig",
@@ -194,6 +247,7 @@ pub(super) fn compile_server_config(
                 instance.spec.security_secret_ref.session_signing_key
             ),
         },
+        media_relay,
         infrastructure: &instance.spec.infrastructure,
         plugins: compiled_plugins,
         identity: instance.spec.identity.as_ref(),

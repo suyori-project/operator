@@ -3,6 +3,7 @@
 
 use k8s_openapi::api::{
     apps::v1::Deployment,
+    autoscaling::v2::HorizontalPodAutoscaler,
     core::v1::{ConfigMap, Service},
     networking::v1::NetworkPolicy,
 };
@@ -100,12 +101,92 @@ pub(super) async fn synchronize(
     namespace: &str,
     compiled: &CompiledResources,
 ) -> Result<Deployment, OperatorError> {
+    let owner = controller(&compiled.deployment.metadata)
+        .ok_or(OperatorError::MissingIdentity)?
+        .clone();
+    let base = format!("suyori-{}", owner.name);
     // Establish isolation before any pod can start or become reachable.
     apply(client, namespace, &compiled.network_policy).await?;
+    if let Some(ref relay) = compiled.media_relay {
+        apply(client, namespace, &relay.network_policy).await?;
+    }
     apply(client, namespace, &compiled.config_map).await?;
     apply(client, namespace, &compiled.public_service).await?;
     apply(client, namespace, &compiled.ops_service).await?;
-    apply(client, namespace, &compiled.deployment).await
+    if let Some(ref relay) = compiled.media_relay {
+        apply(client, namespace, &relay.control_service).await?;
+        apply(client, namespace, &relay.service).await?;
+        apply(client, namespace, &relay.deployment).await?;
+        if let Some(ref hpa) = relay.hpa {
+            apply(client, namespace, hpa).await?;
+        } else {
+            delete::<HorizontalPodAutoscaler>(
+                client,
+                namespace,
+                &format!("{base}-media-relay"),
+                &owner,
+                false,
+            )
+            .await?;
+        }
+    }
+    let core_deployment = apply(client, namespace, &compiled.deployment).await?;
+    if compiled.media_relay.is_none() {
+        prune_media_relay(client, namespace, &base, &owner).await?;
+    }
+    Ok(core_deployment)
+}
+
+async fn prune_media_relay(
+    client: &Client,
+    namespace: &str,
+    base: &str,
+    owner: &OwnerReference,
+) -> Result<bool, OperatorError> {
+    let mut done = delete::<HorizontalPodAutoscaler>(
+        client,
+        namespace,
+        &format!("{base}-media-relay"),
+        owner,
+        false,
+    )
+    .await?;
+    if !delete::<Deployment>(
+        client,
+        namespace,
+        &format!("{base}-media-relay"),
+        owner,
+        true,
+    )
+    .await?
+    {
+        return Ok(false);
+    }
+    done &= delete::<Service>(
+        client,
+        namespace,
+        &format!("{base}-media-relay"),
+        owner,
+        false,
+    )
+    .await?;
+    done &= delete::<Service>(
+        client,
+        namespace,
+        &format!("{base}-relay-control"),
+        owner,
+        false,
+    )
+    .await?;
+    done &= delete::<NetworkPolicy>(
+        client,
+        namespace,
+        &format!("{base}-media-relay-ingress"),
+        owner,
+        false,
+    )
+    .await?;
+    Ok(done)
 }
 
 /// Idempotently acquire or update a compiled workload. Only objects with the
@@ -175,14 +256,55 @@ pub(super) async fn clean(
         .ok_or(OperatorError::MissingIdentity)?;
     let base = format!("suyori-{}", owner.name);
     // Keep ops isolation and configuration in place until all pods are gone.
-    if !delete::<Deployment>(client, namespace, &format!("{base}-core"), &owner, true).await? {
+    let core_gone =
+        delete::<Deployment>(client, namespace, &format!("{base}-core"), &owner, true).await?;
+    let relay_gone = delete::<Deployment>(
+        client,
+        namespace,
+        &format!("{base}-media-relay"),
+        &owner,
+        true,
+    )
+    .await?;
+    let mut done = delete::<HorizontalPodAutoscaler>(
+        client,
+        namespace,
+        &format!("{base}-media-relay"),
+        &owner,
+        false,
+    )
+    .await?;
+    if !core_gone || !relay_gone {
         return Ok(false);
     }
-    let mut done =
-        delete::<Service>(client, namespace, &format!("{base}-public"), &owner, false).await?;
+    done &= delete::<Service>(client, namespace, &format!("{base}-public"), &owner, false).await?;
     done &= delete::<Service>(client, namespace, &format!("{base}-ops"), &owner, false).await?;
+    done &= delete::<Service>(
+        client,
+        namespace,
+        &format!("{base}-relay-control"),
+        &owner,
+        false,
+    )
+    .await?;
+    done &= delete::<Service>(
+        client,
+        namespace,
+        &format!("{base}-media-relay"),
+        &owner,
+        false,
+    )
+    .await?;
     done &=
         delete::<ConfigMap>(client, namespace, &format!("{base}-config"), &owner, false).await?;
+    done &= delete::<NetworkPolicy>(
+        client,
+        namespace,
+        &format!("{base}-media-relay-ingress"),
+        &owner,
+        false,
+    )
+    .await?;
     done &= delete::<NetworkPolicy>(
         client,
         namespace,

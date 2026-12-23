@@ -69,6 +69,14 @@ async fn serve(
         ("GET", p) if p.ends_with("/suyorishelflayouts") => {
             json!({"metadata":{},"items":sample_shelf_layouts()})
         }
+        ("GET", p)
+            if matches!(ctx.state, StateOfChild::Owned | StateOfChild::Rolling)
+                && ctx.instance.spec.media_relay.is_none()
+                && (p.contains("media-relay") || p.contains("relay-control")) =>
+        {
+            status = StatusCode::NOT_FOUND;
+            json!({"kind":"Status","apiVersion":"v1","status":"Failure","code":404,"reason":"NotFound","message":"missing"})
+        }
         ("GET", _) if matches!(ctx.state, StateOfChild::Missing) => {
             status = StatusCode::NOT_FOUND;
             json!({"kind":"Status","apiVersion":"v1","status":"Failure","code":404,"reason":"NotFound","message":"missing"})
@@ -174,9 +182,9 @@ async fn deletion_waits_for_foreground_cleanup_with_uid_preconditions() {
     ));
     let (result, calls) = run(inst, StateOfChild::Owned).await;
     assert!(result.is_ok());
-    assert_eq!(calls.len(), 2);
-    let delete = &calls[1];
-    assert_eq!(delete.verb, Method::DELETE);
+    let deletes: Vec<_> = calls.iter().filter(|c| c.verb == Method::DELETE).collect();
+    assert_eq!(deletes.len(), 1);
+    let delete = deletes[0];
     assert!(
         delete
             .target
@@ -188,6 +196,132 @@ async fn deletion_waits_for_foreground_cleanup_with_uid_preconditions() {
         json!({"resourceVersion":"33","uid":"child"})
     );
     assert_eq!(delete.body["propagationPolicy"], "Foreground");
+}
+
+#[tokio::test]
+async fn media_relay_ssa_orders_isolation_and_hpa_and_cleans_up_on_disable() {
+    let mut inst = instance();
+    inst.spec.media_relay = Some(MediaRelaySpec {
+        image: "ghcr.io/suyori-project/media-relay:v1.1.0".to_owned(),
+        replicas: 1,
+        resources: Default::default(),
+        port: 8082,
+        control_port: 9091,
+        public_base_url: "/media".to_owned(),
+        internal_base_url: None,
+        control_endpoint: None,
+        ticket_signing_secret_ref: MediaRelaySecretRef {
+            name: "suyori-prod-media-relay".to_owned(),
+            ticket_signing_key: "ticket-signing-key".to_owned(),
+            control_auth_token_key: None,
+        },
+        ticket_ttl_seconds: None,
+        revocation: None,
+        max_concurrent_streams: None,
+        autoscaling: Some(MediaRelayAutoscalingSpec {
+            min_replicas: 1,
+            max_replicas: 4,
+            target_cpu_utilization_percentage: Some(75),
+            target_memory_utilization_percentage: None,
+        }),
+    });
+    let (result, requests) = run(inst, StateOfChild::Owned).await;
+    assert_eq!(
+        result.unwrap(),
+        Action::requeue(suyori_operator::reconciler::DEFAULT_REQUEUE_SUCCESS)
+    );
+    let calls: Vec<_> = requests
+        .iter()
+        .filter(|r| r.verb == Method::PATCH)
+        .collect();
+    let paths: Vec<&str> = calls.iter().map(|c| c.target.path()).collect();
+    let expected_suffixes = [
+        "networkpolicies/suyori-prod-ops-isolation",
+        "networkpolicies/suyori-prod-media-relay-ingress",
+        "configmaps/suyori-prod-config",
+        "services/suyori-prod-public",
+        "services/suyori-prod-ops",
+        "services/suyori-prod-relay-control",
+        "services/suyori-prod-media-relay",
+        "deployments/suyori-prod-media-relay",
+        "horizontalpodautoscalers/suyori-prod-media-relay",
+        "deployments/suyori-prod-core",
+        "suyoriinstances/prod/status",
+    ];
+    assert_eq!(paths.len(), expected_suffixes.len());
+    for (path, suffix) in paths.iter().zip(expected_suffixes) {
+        assert!(
+            path.ends_with(suffix),
+            "expected path ending with {suffix}, got {path}"
+        );
+    }
+
+    // Disabling media_relay prunes owned relay Deployment, Services, HPA, and NetworkPolicy.
+    let disabled = instance();
+    let ctx = Server {
+        instance: disabled.clone(),
+        state: StateOfChild::Owned,
+        requests: Arc::default(),
+    };
+    let router = Router::new()
+        .fallback(
+            |State(ctx): State<Server>,
+             verb: Method,
+             target: Uri,
+             headers: HeaderMap,
+             bytes: Bytes| async move {
+                // Pretend previously reconciled relay objects still exist and are owned by prod.
+                let mut patched_ctx = ctx.clone();
+                if verb == Method::GET
+                    && (target.path().contains("media-relay")
+                        || target.path().contains("relay-control"))
+                {
+                    patched_ctx.state = StateOfChild::Missing;
+                    // Return owned metadata for stale relay children so prune issues DELETEs.
+                    let owner = ctx.instance.metadata.uid.as_deref().unwrap();
+                    let response = json!({"metadata":{"name":target.path().rsplit('/').next(),"namespace":"suyori","uid":"child","resourceVersion":"33",
+                        "ownerReferences":[{"controller":true,"uid":owner,"apiVersion":"suyori.io/v1alpha1","name":"prod","kind":"SuyoriInstance"}]}});
+                    ctx.requests.lock().unwrap().push(Request {
+                        verb,
+                        target,
+                        media: String::new(),
+                        body: Value::Null,
+                    });
+                    return (
+                        StatusCode::OK,
+                        [(axum::http::header::CONTENT_TYPE, "application/json")],
+                        response.to_string(),
+                    );
+                }
+                serve(State(patched_ctx), verb, target, headers, bytes).await
+            },
+        )
+        .with_state(ctx.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let client = kube::Client::try_from(kube::Config::new(url.parse().unwrap())).unwrap();
+    let prune_result = reconcile(Arc::new(disabled), Arc::new(ReconcileContext::new(client))).await;
+    task.abort();
+    assert!(prune_result.is_ok());
+    let calls = std::mem::take(&mut *ctx.requests.lock().unwrap());
+    let delete_paths: Vec<&str> = calls
+        .iter()
+        .filter(|r| r.verb == Method::DELETE)
+        .map(|r| r.target.path())
+        .collect();
+    // Deletes HPA and Deployment first; waits for foreground Deployment removal before Services/NP.
+    assert_eq!(delete_paths.len(), 2);
+    assert!(delete_paths[0].ends_with("/horizontalpodautoscalers/suyori-prod-media-relay"));
+    assert!(delete_paths[1].ends_with("/deployments/suyori-prod-media-relay"));
+    assert_eq!(
+        calls
+            .iter()
+            .find(|r| r.verb == Method::DELETE && r.target.path().contains("/deployments/"))
+            .unwrap()
+            .body["propagationPolicy"],
+        "Foreground"
+    );
 }
 
 #[tokio::test]

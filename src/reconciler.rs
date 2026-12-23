@@ -6,6 +6,7 @@ mod status;
 use futures::StreamExt;
 use k8s_openapi::api::{
     apps::v1::Deployment,
+    autoscaling::v2::HorizontalPodAutoscaler,
     core::v1::{ConfigMap, Service},
     networking::v1::NetworkPolicy,
 };
@@ -218,6 +219,10 @@ pub(crate) async fn active(client: Client, namespace: String, monitor: Arc<Monit
         )
         .owns(
             Api::<NetworkPolicy>::namespaced(client.clone(), &namespace),
+            wc.clone(),
+        )
+        .owns(
+            Api::<HorizontalPodAutoscaler>::namespaced(client.clone(), &namespace),
             wc.clone(),
         )
         .watches(

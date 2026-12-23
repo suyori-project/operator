@@ -5,6 +5,7 @@ use kube::CustomResource;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use super::media_relay::MediaRelaySpec;
 use super::playback::{
     ClientVariantSpec, DeliveryPolicySpec, PolicyBindingSpec, RankingProfileSpec,
 };
@@ -124,6 +125,9 @@ pub struct SuyoriInstanceSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1, max = 100))]
     pub prewarm_threshold_percent: Option<u8>,
+    /// Optional managed `suyori-media-relay` deployment, isolated control listener, and HPA.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_relay: Option<MediaRelaySpec>,
 }
 
 /// CPU and memory allocation for a Core container.

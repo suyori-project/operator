@@ -9,6 +9,7 @@
 
 mod catalog;
 mod instance;
+mod media_relay;
 mod playback;
 mod plugin;
 mod policies;
@@ -17,6 +18,7 @@ mod smart_view;
 
 pub use catalog::*;
 pub use instance::*;
+pub use media_relay::*;
 pub use playback::*;
 pub use plugin::*;
 pub use policies::*;
