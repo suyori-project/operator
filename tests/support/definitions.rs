@@ -18,16 +18,16 @@ fn contains_key_recursively(value: &Value, target_key: &str) -> bool {
 }
 
 #[test]
-fn generates_all_four_crds_with_valid_structural_schemas() {
+fn generates_all_five_crds_with_valid_structural_schemas() {
     let crds = all_crds();
-    assert_eq!(crds.len(), 4);
+    assert_eq!(crds.len(), 5);
 
     let yaml = render_crds_yaml().expect("CRD YAML generation should succeed");
     let docs: Vec<&str> = yaml
         .split("\n---\n")
         .filter(|doc| !doc.trim().is_empty())
         .collect();
-    assert_eq!(docs.len(), 4, "expected 4 YAML documents separated by ---");
+    assert_eq!(docs.len(), 5, "expected 5 YAML documents separated by ---");
 
     let mut kinds = Vec::new();
     for doc in docs {
@@ -72,6 +72,10 @@ fn generates_all_four_crds_with_valid_structural_schemas() {
             !contains_key_recursively(schema, "$defs"),
             "CRD {crd_kind} openAPIV3Schema must not contain $defs"
         );
+        assert!(
+            !contains_key_recursively(schema, "const"),
+            "CRD {crd_kind} openAPIV3Schema must not contain OpenAPI-invalid const"
+        );
 
         if crd_kind == "SuyoriInstance" {
             assert!(
@@ -88,6 +92,7 @@ fn generates_all_four_crds_with_valid_structural_schemas() {
         vec![
             "SuyoriInstance",
             "SuyoriPlugin",
+            "SuyoriCatalog",
             "SuyoriSmartView",
             "SuyoriShelfLayout"
         ]
@@ -95,7 +100,7 @@ fn generates_all_four_crds_with_valid_structural_schemas() {
 }
 
 #[test]
-fn cli_crds_subcommand_prints_all_four_crds() {
+fn cli_crds_subcommand_prints_all_five_crds() {
     let output = Command::new(env!("CARGO_BIN_EXE_suyori-operator"))
         .arg("crds")
         .output()
@@ -113,6 +118,7 @@ fn cli_crds_subcommand_prints_all_four_crds() {
     assert!(stdout.contains("kind: CustomResourceDefinition"));
     assert!(stdout.contains("kind: SuyoriInstance"));
     assert!(stdout.contains("kind: SuyoriPlugin"));
+    assert!(stdout.contains("kind: SuyoriCatalog"));
     assert!(stdout.contains("kind: SuyoriSmartView"));
     assert!(stdout.contains("kind: SuyoriShelfLayout"));
 }

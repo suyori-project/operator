@@ -1,13 +1,21 @@
-//! Deterministic SmartView and shelf bundles.
+//! Deterministic catalog, SmartView, and shelf bundles.
 
 use crate::OperatorError;
 use crate::crds::{
-    ShelfPlacementLayoutSpec, ShelfPolicySpec, SmartViewDefinition, SuyoriShelfLayout,
-    SuyoriSmartView,
+    CatalogDefinitionSpec, ShelfPlacementLayoutSpec, ShelfPolicySpec, SmartViewDefinition,
+    SuyoriCatalog, SuyoriShelfLayout, SuyoriSmartView,
 };
 use crate::schema::{SchemaKind, validate_json_value, validate_yaml_document};
 use serde::Serialize;
 use std::collections::BTreeSet;
+
+#[derive(Debug, Serialize)]
+struct CompiledCatalogBundle<'a> {
+    #[serde(rename = "apiVersion")]
+    api_version: &'static str,
+    kind: &'static str,
+    catalogs: Vec<&'a CatalogDefinitionSpec>,
+}
 
 #[derive(Debug, Serialize)]
 struct CompiledSmartViewBundle<'a> {
@@ -24,6 +32,50 @@ struct CompiledShelfBundle<'a> {
     kind: &'static str,
     policy: ShelfPolicySpec,
     layouts: Vec<&'a ShelfPlacementLayoutSpec>,
+}
+
+pub(super) fn compile_catalogs(
+    catalogs: &[&SuyoriCatalog],
+) -> Result<Option<String>, OperatorError> {
+    if catalogs.is_empty() {
+        return Ok(None);
+    }
+
+    let mut defs = Vec::new();
+    let mut seen_ids = BTreeSet::new();
+    let mut duplicates = Vec::new();
+
+    for catalog_crd in catalogs {
+        for def in &catalog_crd.spec.catalogs {
+            if !seen_ids.insert(def.id.as_str()) {
+                duplicates.push(format!(
+                    "semantic: duplicate catalog id at catalogs[{}]",
+                    defs.len()
+                ));
+            }
+            defs.push(def);
+        }
+    }
+
+    if !duplicates.is_empty() {
+        duplicates.sort();
+        return Err(OperatorError::HaTopologyViolation {
+            violations: duplicates,
+        });
+    }
+
+    let bundle = CompiledCatalogBundle {
+        api_version: "suyori.io/v1",
+        kind: "CatalogBundle",
+        catalogs: defs,
+    };
+
+    let json_value = serde_json::to_value(&bundle)?;
+    validate_json_value(SchemaKind::CatalogBundle, &json_value)?;
+
+    let yaml = serde_norway::to_string(&bundle)?;
+    validate_yaml_document(SchemaKind::CatalogBundle, &yaml)?;
+    Ok(Some(yaml))
 }
 
 pub(super) fn compile_smart_views(

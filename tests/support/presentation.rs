@@ -1,5 +1,76 @@
-//! Shared SmartView and shelf fixtures.
+//! Shared catalog, SmartView, and shelf fixtures.
 use super::*;
+
+pub(super) fn sample_catalogs() -> Vec<SuyoriCatalog> {
+    vec![
+        SuyoriCatalog {
+            metadata: ObjectMeta {
+                name: Some("prod-catalogs".to_owned()),
+                namespace: Some("suyori".to_owned()),
+                ..ObjectMeta::default()
+            },
+            spec: SuyoriCatalogSpec {
+                instance_ref: "prod".to_owned(),
+                catalogs: vec![
+                    CatalogDefinitionSpec {
+                        id: "anime_trending".to_owned(),
+                        title: "Trending Anime".to_owned(),
+                        domain: MediaDomain::Anime,
+                        cache_ttl_seconds: Some(1800),
+                        stale_while_revalidate_seconds: Some(86_400),
+                        source: CatalogSourceSpec::PluginCatalog {
+                            plugin_id: "metadata_anilist".to_owned(),
+                            remote_catalog_id: "trending".to_owned(),
+                            filters: BTreeMap::from([("is_adult".to_owned(), "false".to_owned())]),
+                        },
+                    },
+                    CatalogDefinitionSpec {
+                        id: "anime_because_you_watched".to_owned(),
+                        title: "Recommended For You".to_owned(),
+                        domain: MediaDomain::Anime,
+                        cache_ttl_seconds: Some(3600),
+                        stale_while_revalidate_seconds: Some(86_400),
+                        source: CatalogSourceSpec::PluginRecommendation {
+                            plugin_id: "metadata_anilist".to_owned(),
+                            seed_statuses: vec![
+                                CatalogSeedStatus::Completed,
+                                CatalogSeedStatus::Watching,
+                            ],
+                            min_seed_score: Some(75),
+                        },
+                    },
+                    CatalogDefinitionSpec {
+                        id: "local_anime_canonical".to_owned(),
+                        title: "Local Canonical Anime".to_owned(),
+                        domain: MediaDomain::Anime,
+                        cache_ttl_seconds: None,
+                        stale_while_revalidate_seconds: None,
+                        source: CatalogSourceSpec::LocalCanonical,
+                    },
+                ],
+            },
+        },
+        SuyoriCatalog {
+            metadata: ObjectMeta {
+                name: Some("staging-catalogs".to_owned()),
+                namespace: Some("suyori".to_owned()),
+                ..ObjectMeta::default()
+            },
+            spec: SuyoriCatalogSpec {
+                instance_ref: "staging".to_owned(),
+                catalogs: vec![CatalogDefinitionSpec {
+                    id: "staging_local".to_owned(),
+                    title: "Staging Local".to_owned(),
+                    domain: MediaDomain::Movie,
+                    cache_ttl_seconds: None,
+                    stale_while_revalidate_seconds: None,
+                    source: CatalogSourceSpec::LocalCanonical,
+                }],
+            },
+        },
+    ]
+}
+
 pub(super) fn sample_smart_views() -> Vec<SuyoriSmartView> {
     vec![SuyoriSmartView {
         metadata: ObjectMeta {

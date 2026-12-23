@@ -18,7 +18,7 @@ rules:
     resources: ["suyoriinstances/finalizers"]
     verbs: ["update"]
   - apiGroups: ["suyori.io"]
-    resources: ["suyoriplugins", "suyorismartviews", "suyorishelflayouts"]
+    resources: ["suyoriplugins", "suyoricatalogs", "suyorismartviews", "suyorishelflayouts"]
     verbs: ["list", "watch"]
   - apiGroups: [""]
     resources: ["configmaps", "services"]

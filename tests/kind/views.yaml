@@ -1,4 +1,17 @@
 apiVersion: suyori.io/v1alpha1
+kind: SuyoriCatalog
+metadata:
+  name: local
+spec:
+  instance_ref: example
+  catalogs:
+    - id: local_anime_canonical
+      title: Local Canonical Anime
+      domain: anime
+      source:
+        type: local_canonical
+---
+apiVersion: suyori.io/v1alpha1
 kind: SuyoriSmartView
 metadata:
   name: watched

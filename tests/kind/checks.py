@@ -13,6 +13,8 @@ def role(cluster):
         ("delete", "suyoriinstances", "no"),
         ("update", "leases/other", "no"),
         ("create", "deployments", "yes"),
+        ("list", "suyoricatalogs", "yes"),
+        ("watch", "suyoricatalogs", "yes"),
         ("update", "leases/suyori-operator", "yes"),
     ]:
         assert (
@@ -126,7 +128,14 @@ def validate(cluster, digest, core_image):
     assert "suyori.io/cleanup" in inst["metadata"]["finalizers"]
     config = cluster.resource("configmap", "suyori-example-config")
     assert config["metadata"]["annotations"]["suyori.io/config-sha256"] == digest
-    assert set(config["data"]) == {"config.yaml", "shelves.yaml", "smart-views.yaml"}
+    assert set(config["data"]) == {
+        "config.yaml",
+        "catalogs.yaml",
+        "shelves.yaml",
+        "smart-views.yaml",
+    }
+    assert "catalog_files:" in config["data"]["config.yaml"]
+    assert "type: local_canonical" in config["data"]["catalogs.yaml"]
     deployment = cluster.resource("deployment", "suyori-example-core")
     assert (
         deployment["metadata"]["ownerReferences"][0]["uid"] == inst["metadata"]["uid"]
@@ -328,6 +337,7 @@ def cleanup(cluster):
     )
     for kind, suffix in kinds:
         assert cluster.resource(kind, f"suyori-example-{suffix}") is None
+    assert cluster.resource("suyoricatalog", "local") is not None
     assert cluster.resource("suyorismartview", "watched") is not None
     assert cluster.resource("suyorishelflayout", "home") is not None
     assert (

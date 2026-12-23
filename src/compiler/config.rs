@@ -3,9 +3,10 @@
 use super::{POSTGRES_SECRET_MOUNT_PATH, SECURITY_SECRET_MOUNT_PATH};
 use crate::OperatorError;
 use crate::crds::{
-    CircuitBreakerSpec, DeliveryPolicySpec, IdentitySpec, InfraBackendKind, InfrastructureSpec,
-    LibrarySyncSpec, MetadataSpec, OutboxQueueBackend, PluginCategory, PluginOpaqueConfig,
-    PostgresTlsMode, RankingProfileSpec, SuyoriInstance, SuyoriPlugin,
+    CircuitBreakerSpec, ClientVariantSpec, DeliveryPolicySpec, IdentitySpec, InfraBackendKind,
+    InfrastructureSpec, LibrarySyncSpec, MetadataSpec, OutboxQueueBackend, PluginCategory,
+    PluginOpaqueConfig, PolicyBindingSpec, PostgresTlsMode, RankingProfileSpec, SuyoriInstance,
+    SuyoriPlugin,
 };
 use crate::schema::{SchemaKind, validate_json_value, validate_yaml_document};
 use serde::Serialize;
@@ -31,6 +32,12 @@ struct CompiledServerConfig<'a> {
     ranking_profiles: &'a BTreeMap<String, RankingProfileSpec>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     delivery_policies: &'a BTreeMap<String, DeliveryPolicySpec>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    profile_policy_overrides: &'a BTreeMap<String, PolicyBindingSpec>,
+    #[serde(skip_serializing_if = "<[ClientVariantSpec]>::is_empty")]
+    client_variants: &'a [ClientVariantSpec],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    prewarm_threshold_percent: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     presentation: Option<CompiledPresentationSection>,
 }
@@ -39,11 +46,17 @@ struct CompiledServerConfig<'a> {
 struct CompiledServerSection<'a> {
     public_listen: String,
     ops_listen: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ops_auth_required: Option<bool>,
     ha_mode: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     hot_reload: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     otel_endpoint: Option<&'a str>,
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    cors_allowed_origins: &'a [String],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cookie_secure: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -87,6 +100,8 @@ struct CompiledPluginEntry<'a> {
 #[derive(Debug, Serialize)]
 struct CompiledPresentationSection {
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    catalog_files: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     smart_view_files: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     shelf_files: Vec<String>,
@@ -95,6 +110,7 @@ struct CompiledPresentationSection {
 pub(super) fn compile_server_config(
     instance: &SuyoriInstance,
     plugins: &[&SuyoriPlugin],
+    has_catalogs: bool,
     has_smart_views: bool,
     has_shelves: bool,
 ) -> Result<String, OperatorError> {
@@ -106,9 +122,15 @@ pub(super) fn compile_server_config(
         return Err(OperatorError::HaTopologyViolation { violations });
     }
     check_ranking_profiles(&instance.spec.ranking_profiles, plugins)?;
+    check_policy_references(instance)?;
 
-    let presentation = if has_smart_views || has_shelves {
+    let presentation = if has_catalogs || has_smart_views || has_shelves {
         Some(CompiledPresentationSection {
+            catalog_files: if has_catalogs {
+                vec!["./catalogs.yaml".to_owned()]
+            } else {
+                Vec::new()
+            },
             smart_view_files: if has_smart_views {
                 vec!["./smart-views.yaml".to_owned()]
             } else {
@@ -145,9 +167,12 @@ pub(super) fn compile_server_config(
         server: CompiledServerSection {
             public_listen: format!("0.0.0.0:{}", instance.spec.public_port),
             ops_listen: format!("0.0.0.0:{}", instance.spec.ops_port),
+            ops_auth_required: instance.spec.ops_auth_required,
             ha_mode: instance.spec.ha_mode,
             hot_reload: instance.spec.hot_reload,
             otel_endpoint: instance.spec.otel_endpoint.as_deref(),
+            cors_allowed_origins: &instance.spec.cors_allowed_origins,
+            cookie_secure: instance.spec.cookie_secure,
         },
         database: CompiledDatabaseSection {
             postgres: CompiledPostgresSection {
@@ -176,6 +201,9 @@ pub(super) fn compile_server_config(
         library_sync: instance.spec.library_sync.as_ref(),
         ranking_profiles: &instance.spec.ranking_profiles,
         delivery_policies: &instance.spec.delivery_policies,
+        profile_policy_overrides: &instance.spec.profile_policy_overrides,
+        client_variants: &instance.spec.client_variants,
+        prewarm_threshold_percent: instance.spec.prewarm_threshold_percent,
         presentation,
     };
 
@@ -280,5 +308,67 @@ fn check_ranking_profiles(
             ));
         }
     }
+    Ok(())
+}
+
+fn check_policy_references(instance: &SuyoriInstance) -> Result<(), OperatorError> {
+    let ranking_profiles = &instance.spec.ranking_profiles;
+    let delivery_policies = &instance.spec.delivery_policies;
+
+    let validate = |section: &str, rank: Option<&str>, delivery: Option<&str>| {
+        if let Some(id) = rank
+            && !ranking_profiles.contains_key(id)
+        {
+            return Err(OperatorError::InvalidInstance(format!(
+                "unknown ranking_profile reference in {section}"
+            )));
+        }
+        if let Some(id) = delivery
+            && !delivery_policies.contains_key(id)
+        {
+            return Err(OperatorError::InvalidInstance(format!(
+                "unknown delivery_policy reference in {section}"
+            )));
+        }
+        Ok(())
+    };
+
+    if let Some(rbac) = instance
+        .spec
+        .identity
+        .as_ref()
+        .and_then(|identity| identity.rbac.as_ref())
+    {
+        for role in rbac.roles.values() {
+            validate(
+                "identity.rbac.roles",
+                role.ranking_profile.as_deref(),
+                role.delivery_policy.as_deref(),
+            )?;
+        }
+    }
+
+    for binding in instance.spec.profile_policy_overrides.values() {
+        validate(
+            "profile_policy_overrides",
+            binding.ranking_profile.as_deref(),
+            binding.delivery_policy.as_deref(),
+        )?;
+    }
+
+    let mut seen_variant_ids = BTreeSet::new();
+    for (index, variant) in instance.spec.client_variants.iter().enumerate() {
+        if !seen_variant_ids.insert(variant.id.as_str()) {
+            return Err(OperatorError::InvalidInstance(format!(
+                "duplicate id at client_variants[{index}].id"
+            )));
+        }
+        validate(
+            &format!("client_variants[{index}]"),
+            variant.ranking_profile.as_deref(),
+            variant.delivery_policy.as_deref(),
+        )?;
+    }
+
     Ok(())
 }

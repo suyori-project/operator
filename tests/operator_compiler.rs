@@ -12,17 +12,19 @@ use suyori_operator::compiler::{
     POSTGRES_SECRET_MOUNT_PATH, SECURITY_SECRET_MOUNT_PATH,
 };
 use suyori_operator::crds::{
-    AllowedProtocol, CircuitBreakerSpec, ClientTransportBackend, ClientTransportSpec,
-    DeduplicateBy, DegradedBehavior, DeliveryPolicySpec, DomainPrecedenceSpec, EmptyBehavior,
-    HwAccelKind, IdentitySpec, InfraBackendKind, InfraBackendSpec, InfrastructureSpec,
-    LibrarySyncSpec, MediaDomain, MetadataPrecedenceSpec, MetadataSpec, OutboxQueueBackend,
-    OutboxQueueSpec, PluginCategory, PluginOpaqueConfig, PostgresSecretRef, PostgresTlsMode,
-    Predicate, PredicateField, PredicateOp, RankingProfileSpec, RbacRoleSpec, RbacSpec,
-    RelationExistsPredicate, RelationType, SecuritySecretRef, ShelfDefinitionSpec, ShelfPlacement,
-    ShelfPlacementLayoutSpec, ShelfPolicySpec, ShelfSourceSpec, SmartViewBuiltin,
-    SmartViewDefinition, SmartViewDomain, SmartViewScoringRule, SmartViewSortField,
-    SmartViewSortRule, SmartViewUse, SortDirection, SuyoriInstance, SuyoriInstanceSpec,
-    SuyoriPlugin, SuyoriPluginSpec, SuyoriShelfLayout, SuyoriShelfLayoutSpec, SuyoriSmartView,
+    AllowedProtocol, CatalogDefinitionSpec, CatalogSeedStatus, CatalogSourceSpec,
+    CircuitBreakerSpec, ClientTransportBackend, ClientTransportSpec, ClientVariantMatchSpec,
+    ClientVariantSpec, DeduplicateBy, DegradedBehavior, DeliveryPolicySpec, DomainPrecedenceSpec,
+    EmptyBehavior, HwAccelKind, IdentitySpec, InfraBackendKind, InfraBackendSpec,
+    InfrastructureSpec, LibraryStatus, LibrarySyncSpec, MediaDomain, MetadataPrecedenceSpec,
+    MetadataSpec, OutboxQueueBackend, OutboxQueueSpec, PluginCategory, PluginOpaqueConfig,
+    PolicyBindingSpec, PostgresSecretRef, PostgresTlsMode, Predicate, PredicateField, PredicateOp,
+    ProvisioningMode, RankingProfileSpec, RbacRoleSpec, RbacSpec, RelationExistsPredicate,
+    RelationType, SecuritySecretRef, ShelfDefinitionSpec, ShelfPlacement, ShelfPlacementLayoutSpec,
+    ShelfPolicySpec, ShelfSourceSpec, SmartViewBuiltin, SmartViewDefinition, SmartViewDomain,
+    SmartViewScoringRule, SmartViewSortField, SmartViewSortRule, SmartViewUse, SortDirection,
+    SuyoriCatalog, SuyoriCatalogSpec, SuyoriInstance, SuyoriInstanceSpec, SuyoriPlugin,
+    SuyoriPluginSpec, SuyoriShelfLayout, SuyoriShelfLayoutSpec, SuyoriSmartView,
     SuyoriSmartViewSpec, TrackerConflictPolicy, TrackerSyncRole, TrackerSyncSpec,
     UnsupportedStatusStrategy, all_crds, render_crds_yaml,
 };
@@ -34,8 +36,12 @@ mod controller;
 mod instance;
 #[path = "support/mounts.rs"]
 mod mounts;
+#[path = "support/policy_refs.rs"]
+mod policy_refs;
 #[path = "support/presentation.rs"]
 mod presentation;
+#[path = "support/v1_contract.rs"]
+mod v1_contract;
 #[path = "support/validation.rs"]
 mod validation;
 
@@ -49,15 +55,22 @@ mod definitions;
 fn compiles_full_ha_instance_and_verifies_security_and_isolation() {
     let instance = sample_ha_instance();
     let plugins = sample_plugins();
+    let catalogs = sample_catalogs();
     let smart_views = sample_smart_views();
     let shelf_layouts = sample_shelf_layouts();
 
-    let compiled = compile_instance(&instance, &plugins, &smart_views, &shelf_layouts)
+    let compiled = compile_instance(&instance, &plugins, &catalogs, &smart_views, &shelf_layouts)
         .expect("HA SuyoriInstance compilation should succeed");
 
     // 1. Every compiled YAML passes canonical Draft 2020-12 JSON Schema validation.
     validate_yaml_document(SchemaKind::ServerConfig, &compiled.config_yaml)
         .expect("config.yaml must pass config.schema.json");
+    let catalogs_yaml = compiled
+        .catalogs_yaml
+        .as_deref()
+        .expect("catalogs.yaml should be generated");
+    validate_yaml_document(SchemaKind::CatalogBundle, catalogs_yaml)
+        .expect("catalogs.yaml must pass catalog-bundle.schema.json");
     let sv_yaml = compiled
         .smart_views_yaml
         .as_deref()
@@ -71,8 +84,28 @@ fn compiles_full_ha_instance_and_verifies_security_and_isolation() {
     validate_yaml_document(SchemaKind::ShelfBundle, shelves_yaml)
         .expect("shelves.yaml must pass shelf-bundle.schema.json");
 
-    // Verify plugin filtering excluded unrelated instance's plugin.
+    // Verify plugin and catalog filtering excluded unrelated instance resources.
     let cfg_doc: Value = serde_norway::from_str(&compiled.config_yaml).expect("valid YAML");
+    assert_eq!(
+        cfg_doc.pointer("/presentation/catalog_files"),
+        Some(&json!(["./catalogs.yaml"]))
+    );
+    let catalog_doc: Value = serde_norway::from_str(catalogs_yaml).expect("valid catalogs YAML");
+    let catalog_ids: Vec<&str> = catalog_doc
+        .pointer("/catalogs")
+        .and_then(Value::as_array)
+        .expect("catalogs array")
+        .iter()
+        .filter_map(|c| c.get("id").and_then(Value::as_str))
+        .collect();
+    assert_eq!(
+        catalog_ids,
+        vec![
+            "anime_trending",
+            "anime_because_you_watched",
+            "local_anime_canonical"
+        ]
+    );
     let plugin_ids: Vec<&str> = cfg_doc
         .pointer("/plugins")
         .and_then(Value::as_array)
@@ -109,6 +142,7 @@ fn compiles_full_ha_instance_and_verifies_security_and_isolation() {
     );
     let cm_data = compiled.config_map.data.as_ref().expect("ConfigMap data");
     assert!(cm_data.contains_key("config.yaml"));
+    assert!(cm_data.contains_key("catalogs.yaml"));
     assert!(cm_data.contains_key("smart-views.yaml"));
     assert!(cm_data.contains_key("shelves.yaml"));
     assert_eq!(
@@ -298,20 +332,36 @@ fn config_hash_is_deterministic_and_sensitive_to_changes() {
     let mut reversed_plugins = plugins.clone();
     reversed_plugins.reverse();
 
+    let catalogs = sample_catalogs();
+    let mut reversed_catalogs = catalogs.clone();
+    reversed_catalogs.reverse();
     let smart_views = sample_smart_views();
     let shelf_layouts = sample_shelf_layouts();
 
-    let first = compile_instance(&instance, &plugins, &smart_views, &shelf_layouts)
+    let first = compile_instance(&instance, &plugins, &catalogs, &smart_views, &shelf_layouts)
         .expect("first compile succeeds");
-    let second = compile_instance(&instance, &reversed_plugins, &smart_views, &shelf_layouts)
-        .expect("second compile succeeds");
+    let second = compile_instance(
+        &instance,
+        &reversed_plugins,
+        &reversed_catalogs,
+        &smart_views,
+        &shelf_layouts,
+    )
+    .expect("second compile succeeds");
 
     assert_eq!(first.config_sha256, second.config_sha256);
     assert_eq!(first.config_yaml, second.config_yaml);
+    assert_eq!(first.catalogs_yaml, second.catalogs_yaml);
 
     let mut modified_plugins = plugins;
     modified_plugins[0].spec.timeout_ms = Some(15_000);
-    let third = compile_instance(&instance, &modified_plugins, &smart_views, &shelf_layouts)
-        .expect("modified compile succeeds");
+    let third = compile_instance(
+        &instance,
+        &modified_plugins,
+        &catalogs,
+        &smart_views,
+        &shelf_layouts,
+    )
+    .expect("modified compile succeeds");
     assert_ne!(first.config_sha256, third.config_sha256);
 }

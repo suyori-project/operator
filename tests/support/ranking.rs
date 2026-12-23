@@ -30,7 +30,7 @@ fn indexer(enabled: bool) -> SuyoriPlugin {
 fn compiled(profile: Value, enabled: bool) -> Value {
     let instance = with_profile(profile.clone());
     let resources =
-        compile_instance(&instance, &[indexer(enabled)], &[], &[]).expect("valid ranking");
+        compile_instance(&instance, &[indexer(enabled)], &[], &[], &[]).expect("valid ranking");
     let data = resources.config_map.data.expect("compiled ConfigMap");
     let server: Value = serde_norway::from_str(&data["config.yaml"]).expect("server YAML");
     assert_eq!(server["ranking_profiles"]["living_room"], profile);
@@ -129,7 +129,8 @@ fn budgets_only_reference_configured_indexers_for_this_instance() {
         vec![other_instance],
         vec![other_namespace],
     ] {
-        let err = compile_instance(&instance, &plugins, &[], &[]).expect_err("missing indexer");
+        let err =
+            compile_instance(&instance, &plugins, &[], &[], &[]).expect_err("missing indexer");
         assert!(
             matches!(err, OperatorError::InvalidInstance(ref message) if message.contains("indexer_budgets"))
         );
@@ -140,8 +141,8 @@ fn budgets_only_reference_configured_indexers_for_this_instance() {
 fn rejects_inverted_episode_and_bitrate_bounds() {
     for key in ["episode_size_bytes", "bitrate_kbps"] {
         let profile = json!({format!("min_{key}"): 11, format!("max_{key}"): 10});
-        let err =
-            compile_instance(&with_profile(profile), &[], &[], &[]).expect_err("inverted bounds");
+        let err = compile_instance(&with_profile(profile), &[], &[], &[], &[])
+            .expect_err("inverted bounds");
         assert!(
             matches!(err, OperatorError::InvalidInstance(ref message) if message.contains(key))
         );
@@ -162,7 +163,7 @@ fn schema_rejects_invalid_ranking_values_before_applying_a_workload() {
         json!({"indexer_budgets": {"search": {"timeout_ms": 99}}}),
         json!({"indexer_budgets": {"search": {"timeout_ms": 120001}}}),
     ] {
-        let err = compile_instance(&with_profile(profile), &[indexer(true)], &[], &[])
+        let err = compile_instance(&with_profile(profile), &[indexer(true)], &[], &[], &[])
             .expect_err("invalid ranking value");
         assert!(matches!(err, OperatorError::SchemaValidationFailed { .. }));
     }
@@ -177,7 +178,7 @@ fn diagnostics_report_the_schema_rule_without_rejected_keys_or_values() {
         }
     });
     let instance = serde_json::from_value(input).expect("typed instance");
-    let error = compile_instance(&instance, &[], &[], &[]).expect_err("duplicate preference");
+    let error = compile_instance(&instance, &[], &[], &[], &[]).expect_err("duplicate preference");
     for diagnostic in [error.to_string(), format!("{error:?}")] {
         assert!(!diagnostic.contains("sample_group_marker"));
         assert!(!diagnostic.contains("sample_profile_marker"));

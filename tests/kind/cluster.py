@@ -133,6 +133,7 @@ class Cluster:
         for plural in [
             "suyoriinstances",
             "suyoriplugins",
+            "suyoricatalogs",
             "suyorismartviews",
             "suyorishelflayouts",
         ]:

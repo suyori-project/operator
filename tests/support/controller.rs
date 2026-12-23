@@ -60,6 +60,9 @@ async fn serve(
         ("GET", p) if p.ends_with("/suyoriplugins") => {
             json!({"metadata":{},"items":sample_plugins()})
         }
+        ("GET", p) if p.ends_with("/suyoricatalogs") => {
+            json!({"metadata":{},"items":sample_catalogs()})
+        }
         ("GET", p) if p.ends_with("/suyorismartviews") => {
             json!({"metadata":{},"items":sample_smart_views()})
         }
