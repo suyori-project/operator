@@ -18,8 +18,9 @@ pub mod monitoring;
 pub mod reconciler;
 pub mod schema;
 
-pub use compiler::{CompiledResources, compile_instance};
+pub use compiler::{CompiledMediaRelayResources, CompiledResources, compile_instance};
 pub use crds::{
+    MediaRelayAutoscalingSpec, MediaRelayRevocationSpec, MediaRelaySecretRef, MediaRelaySpec,
     SuyoriCatalog, SuyoriCatalogSpec, SuyoriInstance, SuyoriInstanceSpec, SuyoriInstanceStatus,
     SuyoriPlugin, SuyoriPluginSpec, SuyoriShelfLayout, SuyoriShelfLayoutSpec, SuyoriSmartView,
     SuyoriSmartViewSpec, all_crds, render_crds_yaml,

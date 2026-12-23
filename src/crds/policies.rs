@@ -111,6 +111,9 @@ pub struct MetadataPrecedenceSpec {
     /// Ordered plugin IDs for episode guide resolution.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub episodes: Vec<String>,
+    /// Ordered metadata plugin IDs establishing canonical episode numbering anchors for this domain.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub numbering: Vec<String>,
     /// Ordered plugin IDs for franchise/relation graph resolution.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub relations: Vec<String>,

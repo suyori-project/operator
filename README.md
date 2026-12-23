@@ -59,6 +59,8 @@ A `SuyoriInstance` name must be a DNS label of at most 42 characters. Optional r
 
 Configure release filters and ordered preferences under `spec.ranking_profiles.<name>` on the instance. Use `discovery_cache_ttl_seconds: 0` to disable reuse. Each `indexer_budgets` key must match the `plugin_id` of an indexer on that instance. A disabled indexer can keep its budget. Remove its budget before deleting the registration.
 
+Set `spec.media_relay` to deploy stateless `suyori-media-relay` pods alongside Core. Provide a digest-pinned `image`, `public_base_url` (for example `/media` or `https://media.example.org/media`), and `ticket_signing_secret_ref` naming a distinct Secret containing `ticket-signing-key` (and optionally `control-auth-token-key`). The operator exposes Core's isolated `RelayControlService` listener on `control_port` (default `9091`, restricted by `NetworkPolicy` to the instance's `media-relay` pods), projects only the referenced Secret keys read-only at `/run/secrets/media-relay`, and optionally creates an `autoscaling/v2` `HorizontalPodAutoscaler` when `spec.media_relay.autoscaling` is set.
+
 Set a SmartView's `builtin` to `sequels_you_missed` for aired sequels of completed or fully watched entries in the same domain. The operator preserves the older `missed_sequels` and `sequels_missed` presets.
 
 Use `file:///run/secrets/<secret-name>/<key>` for plugin `secret_files`, infrastructure `auth_file` and identity `scim_bearer_token_file`. For example, `file:///run/secrets/notifications/signing-key` mounts just the `signing-key` key from `notifications`. Only referenced keys are projected, read-only, into the Core container. The `postgres` and `security` directories and the two referenced Secrets are reserved. Keep credentials out of inline configuration, endpoints and plugin options. These fields appear in a ConfigMap.
@@ -86,6 +88,8 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 cargo deny check
 cargo run --locked -- crds | cmp - config/crd/suyori.io.yaml
+python3 -B scripts/check_provider_agnosticism.py --self-test
+python3 -B scripts/check_provider_agnosticism.py
 python3 -B tests/kind/run.py
 ```
 

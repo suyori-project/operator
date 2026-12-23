@@ -1,6 +1,6 @@
 //! Public and management services with isolated operations ingress.
 
-use super::{build_object_meta, common_labels, core_selector_labels};
+use super::{build_object_meta, common_labels, core_selector_labels, media_relay_selector_labels};
 use k8s_openapi::api::core::v1::{Service, ServicePort, ServiceSpec};
 use k8s_openapi::api::networking::v1::{
     NetworkPolicy, NetworkPolicyIngressRule, NetworkPolicyPeer, NetworkPolicyPort,
@@ -76,6 +76,7 @@ pub(super) fn build_network_policy(
     instance_name: &str,
     namespace: Option<&str>,
     owner_refs: &[OwnerReference],
+    has_media_relay: bool,
 ) -> NetworkPolicy {
     let ops_ui_peer = NetworkPolicyPeer {
         pod_selector: Some(LabelSelector {
@@ -99,6 +100,42 @@ pub(super) fn build_network_policy(
         ..NetworkPolicyPeer::default()
     };
 
+    let mut ingress = vec![
+        NetworkPolicyIngressRule {
+            ports: Some(vec![NetworkPolicyPort {
+                protocol: Some("TCP".to_owned()),
+                port: Some(IntOrString::String("public".into())),
+                ..NetworkPolicyPort::default()
+            }]),
+            from: None,
+        },
+        NetworkPolicyIngressRule {
+            ports: Some(vec![NetworkPolicyPort {
+                protocol: Some("TCP".to_owned()),
+                port: Some(IntOrString::String("ops".into())),
+                ..NetworkPolicyPort::default()
+            }]),
+            from: Some(vec![ops_ui_peer, monitoring_peer]),
+        },
+    ];
+    if has_media_relay {
+        let media_relay_peer = NetworkPolicyPeer {
+            pod_selector: Some(LabelSelector {
+                match_labels: Some(media_relay_selector_labels(instance_name)),
+                ..LabelSelector::default()
+            }),
+            ..NetworkPolicyPeer::default()
+        };
+        ingress.push(NetworkPolicyIngressRule {
+            ports: Some(vec![NetworkPolicyPort {
+                protocol: Some("TCP".to_owned()),
+                port: Some(IntOrString::String("relay-control".into())),
+                ..NetworkPolicyPort::default()
+            }]),
+            from: Some(vec![media_relay_peer]),
+        });
+    }
+
     NetworkPolicy {
         metadata: build_object_meta(
             format!("suyori-{instance_name}-ops-isolation"),
@@ -113,24 +150,7 @@ pub(super) fn build_network_policy(
                 ..LabelSelector::default()
             }),
             policy_types: Some(vec!["Ingress".to_owned()]),
-            ingress: Some(vec![
-                NetworkPolicyIngressRule {
-                    ports: Some(vec![NetworkPolicyPort {
-                        protocol: Some("TCP".to_owned()),
-                        port: Some(IntOrString::String("public".into())),
-                        ..NetworkPolicyPort::default()
-                    }]),
-                    from: None,
-                },
-                NetworkPolicyIngressRule {
-                    ports: Some(vec![NetworkPolicyPort {
-                        protocol: Some("TCP".to_owned()),
-                        port: Some(IntOrString::String("ops".into())),
-                        ..NetworkPolicyPort::default()
-                    }]),
-                    from: Some(vec![ops_ui_peer, monitoring_peer]),
-                },
-            ]),
+            ingress: Some(ingress),
             ..NetworkPolicySpec::default()
         }),
     }

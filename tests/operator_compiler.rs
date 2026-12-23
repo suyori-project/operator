@@ -16,7 +16,8 @@ use suyori_operator::crds::{
     CircuitBreakerSpec, ClientTransportBackend, ClientTransportSpec, ClientVariantMatchSpec,
     ClientVariantSpec, DeduplicateBy, DegradedBehavior, DeliveryPolicySpec, DomainPrecedenceSpec,
     EmptyBehavior, HwAccelKind, IdentitySpec, InfraBackendKind, InfraBackendSpec,
-    InfrastructureSpec, LibraryStatus, LibrarySyncSpec, MediaDomain, MetadataPrecedenceSpec,
+    InfrastructureSpec, LibraryStatus, LibrarySyncSpec, MediaDomain, MediaRelayAutoscalingSpec,
+    MediaRelayRevocationSpec, MediaRelaySecretRef, MediaRelaySpec, MetadataPrecedenceSpec,
     MetadataSpec, OutboxQueueBackend, OutboxQueueSpec, PluginCategory, PluginOpaqueConfig,
     PolicyBindingSpec, PostgresSecretRef, PostgresTlsMode, Predicate, PredicateField, PredicateOp,
     ProvisioningMode, RankingProfileSpec, RbacRoleSpec, RbacSpec, RelationExistsPredicate,
@@ -34,6 +35,8 @@ use suyori_operator::{OperatorError, SchemaKind, compile_instance, validate_yaml
 mod controller;
 #[path = "support/instance.rs"]
 mod instance;
+#[path = "support/media_relay.rs"]
+mod media_relay;
 #[path = "support/mounts.rs"]
 mod mounts;
 #[path = "support/policy_refs.rs"]

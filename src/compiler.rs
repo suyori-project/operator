@@ -3,10 +3,13 @@
 
 mod config;
 mod deployment;
+mod media_relay;
 mod mounts;
 mod network;
 mod presentation;
 mod validation;
+
+pub use media_relay::CompiledMediaRelayResources;
 
 use crate::{
     OperatorError, SuyoriCatalog, SuyoriInstance, SuyoriPlugin, SuyoriShelfLayout, SuyoriSmartView,
@@ -20,6 +23,7 @@ use k8s_openapi::api::{
 };
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{ObjectMeta, OwnerReference};
 use kube::Resource;
+use media_relay::build_media_relay_resources;
 use network::{build_network_policy, build_ops_service, build_public_service};
 use presentation::{compile_catalogs, compile_shelf_layouts, compile_smart_views};
 use sha2::{Digest, Sha256};
@@ -28,7 +32,7 @@ use validation::validate_instance_basics;
 
 /// Annotation key storing the deterministic SHA-256 digest of compiled ConfigMap data.
 pub const CONFIG_SHA256_ANNOTATION: &str = "suyori.io/config-sha256";
-/// Nonroot distroless UID/GID used for `suyori-core` containers.
+/// Nonroot distroless UID/GID used for `suyori-core` and `suyori-media-relay` containers.
 pub const DISTROLESS_NONROOT_UID: i64 = 65532;
 /// Standard ConfigMap mount path inside `suyori-core` containers.
 pub const CONFIG_MOUNT_PATH: &str = "/etc/suyori";
@@ -36,6 +40,8 @@ pub const CONFIG_MOUNT_PATH: &str = "/etc/suyori";
 pub const POSTGRES_SECRET_MOUNT_PATH: &str = "/run/secrets/postgres";
 /// Standard security secret mount path inside `suyori-core` containers.
 pub const SECURITY_SECRET_MOUNT_PATH: &str = "/run/secrets/security";
+/// Standard `media-relay` shared secret mount path inside `core` and `media-relay` containers.
+pub const MEDIA_RELAY_SECRET_MOUNT_PATH: &str = "/run/secrets/media-relay";
 
 /// Output of the pure declarative compiler for a single [`SuyoriInstance`].
 #[derive(Debug, Clone)]
@@ -60,6 +66,8 @@ pub struct CompiledResources {
     pub ops_service: Service,
     /// Ingress `NetworkPolicy` isolating `ops_port` strictly to `ops-ui` and `monitoring` pods.
     pub network_policy: NetworkPolicy,
+    /// Optional managed `media-relay` workload resources when `spec.media_relay` is configured.
+    pub media_relay: Option<CompiledMediaRelayResources>,
 }
 
 /// Compile a [`SuyoriInstance`] and its dependent CRDs into schema-validated YAML configs
@@ -198,7 +206,22 @@ pub fn compile_instance(
         &owner_refs,
         instance.spec.ops_port,
     );
-    let network_policy = build_network_policy(instance_name, namespace.as_deref(), &owner_refs);
+    let network_policy = build_network_policy(
+        instance_name,
+        namespace.as_deref(),
+        &owner_refs,
+        instance.spec.media_relay.is_some(),
+    );
+    let media_relay = match instance.spec.media_relay.as_ref() {
+        Some(relay) => Some(build_media_relay_resources(
+            instance_name,
+            namespace.as_deref(),
+            &owner_refs,
+            &config_sha256,
+            relay,
+        )?),
+        None => None,
+    };
 
     Ok(CompiledResources {
         config_yaml,
@@ -211,6 +234,7 @@ pub fn compile_instance(
         public_service,
         ops_service,
         network_policy,
+        media_relay,
     })
 }
 
@@ -245,7 +269,32 @@ fn core_selector_labels(instance_name: &str) -> BTreeMap<String, String> {
     ])
 }
 
+fn media_relay_selector_labels(instance_name: &str) -> BTreeMap<String, String> {
+    BTreeMap::from([
+        (
+            "app.kubernetes.io/component".to_owned(),
+            "media-relay".to_owned(),
+        ),
+        (
+            "app.kubernetes.io/instance".to_owned(),
+            instance_name.to_owned(),
+        ),
+        (
+            "app.kubernetes.io/name".to_owned(),
+            "suyori-media-relay".to_owned(),
+        ),
+    ])
+}
+
 fn common_labels(instance_name: &str, component: &str) -> BTreeMap<String, String> {
+    common_labels_for(instance_name, component, "suyori-core")
+}
+
+fn common_labels_for(
+    instance_name: &str,
+    component: &str,
+    app_name: &str,
+) -> BTreeMap<String, String> {
     BTreeMap::from([
         (
             "app.kubernetes.io/component".to_owned(),
@@ -259,10 +308,7 @@ fn common_labels(instance_name: &str, component: &str) -> BTreeMap<String, Strin
             "app.kubernetes.io/managed-by".to_owned(),
             "suyori-operator".to_owned(),
         ),
-        (
-            "app.kubernetes.io/name".to_owned(),
-            "suyori-core".to_owned(),
-        ),
+        ("app.kubernetes.io/name".to_owned(), app_name.to_owned()),
         ("app.kubernetes.io/part-of".to_owned(), "suyori".to_owned()),
     ])
 }
