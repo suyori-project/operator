@@ -98,6 +98,7 @@ pub(super) fn sample_ha_instance() -> SuyoriInstance {
             preserve_hdr_metadata: Some(true),
             preferred_hw_accel: vec![HwAccelKind::None],
             max_concurrent_transforms: Some(2),
+            max_video_bitrate_kbps: None,
         },
     );
 
@@ -108,8 +109,11 @@ pub(super) fn sample_ha_instance() -> SuyoriInstance {
             resources: Default::default(),
             image: suyori_operator::crds::DEFAULT_CORE_IMAGE.to_owned(),
             ha_mode: true,
+            ops_auth_required: None,
             hot_reload: Some(true),
             otel_endpoint: Some("http://otel-collector.monitoring.svc:4317".to_owned()),
+            cors_allowed_origins: Vec::new(),
+            cookie_secure: None,
             postgres_secret_ref: PostgresSecretRef {
                 name: "suyori-prod-postgres".to_owned(),
                 dsn_key: "dsn".to_owned(),
@@ -129,6 +133,8 @@ pub(super) fn sample_ha_instance() -> SuyoriInstance {
                 scim_bearer_token_file: None,
                 default_provider_plugin_id: Some("identity_oidc".to_owned()),
                 self_service_tracker_oauth: Some(true),
+                provisioning_mode: None,
+                session_ttl_seconds: None,
                 rbac: Some(RbacSpec {
                     roles,
                     group_mappings,
@@ -162,6 +168,9 @@ pub(super) fn sample_ha_instance() -> SuyoriInstance {
             }),
             ranking_profiles,
             delivery_policies,
+            profile_policy_overrides: BTreeMap::new(),
+            client_variants: Vec::new(),
+            prewarm_threshold_percent: None,
         },
     );
     instance.metadata = ObjectMeta {

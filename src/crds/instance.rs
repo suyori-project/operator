@@ -5,9 +5,10 @@ use kube::CustomResource;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::policies::{
-    DeliveryPolicySpec, IdentitySpec, LibrarySyncSpec, MetadataSpec, RankingProfileSpec,
+use super::playback::{
+    ClientVariantSpec, DeliveryPolicySpec, PolicyBindingSpec, RankingProfileSpec,
 };
+use super::policies::{IdentitySpec, LibrarySyncSpec, MetadataSpec};
 
 /// Default container image for `suyori-core`.
 pub const DEFAULT_CORE_IMAGE: &str = "ghcr.io/suyori-project/core@sha256:ae64a8067f898e8342f189e5a0971dc9006b778b1eec2a1ab9bcc1a4f8197f90";
@@ -71,12 +72,21 @@ pub struct SuyoriInstanceSpec {
     /// Enables high-availability fail-fast enforcement (rejects `in_memory` backends).
     #[serde(default)]
     pub ha_mode: bool,
+    /// When true, `OpsService` and `/metrics` require an authenticated session with `ops_read`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ops_auth_required: Option<bool>,
     /// Optional hot-reload flag forwarded into `ServerConfig.server.hot_reload`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hot_reload: Option<bool>,
     /// Optional OpenTelemetry collector endpoint URI.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub otel_endpoint: Option<String>,
+    /// Explicitly allowed browser CORS origins for the Public API.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cors_allowed_origins: Vec<String>,
+    /// Set `Secure` attribute on `HttpOnly` session cookies (Core defaults to `true`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cookie_secure: Option<bool>,
     /// Reference to the Kubernetes Secret providing the PostgreSQL DSN file.
     pub postgres_secret_ref: PostgresSecretRef,
     /// Reference to the Kubernetes Secret providing encryption and session signing keys.
@@ -104,6 +114,16 @@ pub struct SuyoriInstanceSpec {
     /// Named playback delivery policies.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub delivery_policies: BTreeMap<String, DeliveryPolicySpec>,
+    /// Operator policy bindings keyed by profile UUID.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub profile_policy_overrides: BTreeMap<String, PolicyBindingSpec>,
+    /// First-match client-specific policy narrowing variants.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub client_variants: Vec<ClientVariantSpec>,
+    /// Optional playback progress percentage (1..=100) triggering next-episode prewarm hints.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 100))]
+    pub prewarm_threshold_percent: Option<u8>,
 }
 
 /// CPU and memory allocation for a Core container.

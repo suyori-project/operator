@@ -24,7 +24,7 @@ fn mounts_only_referenced_files_and_never_reads_secrets() {
         .unwrap()
         .scim_bearer_token_file = Some("file:///run/secrets/oidc/scim".into());
     instance.spec.postgres_secret_ref.ca_key = Some("ca.crt".into());
-    let compiled = compile_instance(&instance, &plugins, &[], &[]).unwrap();
+    let compiled = compile_instance(&instance, &plugins, &[], &[], &[]).unwrap();
     let pod = compiled.deployment.spec.template.spec.unwrap();
     let container = &pod.containers[0];
     assert!(container.env.is_none() && container.env_from.is_none());
@@ -86,13 +86,13 @@ fn invalid_secret_uris_cannot_project_traversal_or_reserved_files() {
     ] {
         let mut instance = sample_ha_instance();
         instance.spec.infrastructure.distributed_cache.auth_file = Some(input.into());
-        assert!(compile_instance(&instance, &[], &[], &[]).is_err());
+        assert!(compile_instance(&instance, &[], &[], &[], &[]).is_err());
         let mut plugins = sample_plugins();
         plugins[0]
             .spec
             .secret_files
             .insert("secret".into(), input.into());
-        assert!(compile_instance(&sample_ha_instance(), &plugins, &[], &[]).is_err());
+        assert!(compile_instance(&sample_ha_instance(), &plugins, &[], &[], &[]).is_err());
     }
 }
 
@@ -103,8 +103,8 @@ fn excluded_plugins_do_not_add_mounts_or_change_the_payload() {
     for plugin in &mut plugins {
         plugin.metadata.namespace = Some("other".into());
     }
-    let empty = compile_instance(&instance, &[], &[], &[]).unwrap();
-    let ignored = compile_instance(&instance, &plugins, &[], &[]).unwrap();
+    let empty = compile_instance(&instance, &[], &[], &[], &[]).unwrap();
+    let ignored = compile_instance(&instance, &plugins, &[], &[], &[]).unwrap();
     assert_eq!(ignored.config_sha256, empty.config_sha256);
     assert_eq!(ignored.deployment, empty.deployment);
 }
@@ -115,7 +115,7 @@ fn configurable_limits_and_named_port_probes_are_enforced() {
     instance.spec.resources.requests.cpu_millis = 250;
     instance.spec.resources.limits.memory_mib = 768;
     instance.spec.public_port = 8181;
-    let compiled = compile_instance(&instance, &[], &[], &[]).unwrap();
+    let compiled = compile_instance(&instance, &[], &[], &[], &[]).unwrap();
     let pod = compiled.deployment.spec.template.spec.unwrap();
     let container = &pod.containers[0];
     let resources = container.resources.as_ref().unwrap();
@@ -131,5 +131,5 @@ fn configurable_limits_and_named_port_probes_are_enforced() {
         assert_eq!(http.port, IntOrString::String("public".to_owned()));
     }
     instance.spec.resources.limits.cpu_millis = 249;
-    assert!(compile_instance(&instance, &[], &[], &[]).is_err());
+    assert!(compile_instance(&instance, &[], &[], &[], &[]).is_err());
 }

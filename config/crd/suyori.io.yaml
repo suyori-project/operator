@@ -33,6 +33,52 @@ spec:
           spec:
             description: Specification for a declarative Suyori Core deployment (`SuyoriInstance`).
             properties:
+              client_variants:
+                description: First-match client-specific policy narrowing variants.
+                items:
+                  description: First-match client-specific policy narrowing rule matching `ServerConfig.client_variants[]`.
+                  properties:
+                    delivery_policy:
+                      description: Optional playback delivery policy identifier.
+                      nullable: true
+                      type: string
+                    id:
+                      description: Unique variant identifier (`^[a-z][a-z0-9_-]{1,62}$`).
+                      type: string
+                    match:
+                      description: Client traits that must all match for this variant to apply.
+                      properties:
+                        platform:
+                          description: Exact `ClientCapabilities.platform` match (ASCII case-insensitive).
+                          nullable: true
+                          type: string
+                        player_engine:
+                          description: Exact `ClientCapabilities.player_engine` match (ASCII case-insensitive).
+                          nullable: true
+                          type: string
+                        user_agent_contains:
+                          description: Literal substring match against the HTTP `User-Agent` header (ASCII case-insensitive).
+                          nullable: true
+                          type: string
+                      type: object
+                    ranking_profile:
+                      description: Optional release ranking profile identifier.
+                      nullable: true
+                      type: string
+                  required:
+                  - id
+                  - match
+                  type: object
+                type: array
+              cookie_secure:
+                description: Set `Secure` attribute on `HttpOnly` session cookies (Core defaults to `true`).
+                nullable: true
+                type: boolean
+              cors_allowed_origins:
+                description: Explicitly allowed browser CORS origins for the Public API.
+                items:
+                  type: string
+                type: array
               delivery_policies:
                 additionalProperties:
                   description: Playback delivery policy matching `ServerConfig.delivery_policies.*`.
@@ -53,6 +99,13 @@ spec:
                       description: Maximum concurrent playback transforms allowed.
                       format: uint32
                       minimum: 0.0
+                      nullable: true
+                      type: integer
+                    max_video_bitrate_kbps:
+                      description: Optional upper bound in kilobits per second for video transcoding workers.
+                      format: uint32
+                      maximum: 4294967295.0
+                      minimum: 1.0
                       nullable: true
                       type: integer
                     prefer_direct_redirect:
@@ -103,6 +156,13 @@ spec:
                 properties:
                   default_provider_plugin_id:
                     description: Default identity plugin identifier.
+                    nullable: true
+                    type: string
+                  provisioning_mode:
+                    description: User provisioning policy matching `ServerConfig.identity.provisioning_mode`.
+                    enum:
+                    - jit
+                    - scim_only
                     nullable: true
                     type: string
                   rbac:
@@ -158,6 +218,13 @@ spec:
                     description: Whether users may connect tracker OAuth tokens self-service.
                     nullable: true
                     type: boolean
+                  session_ttl_seconds:
+                    description: Server-issued session lifetime in seconds (300..=2592000).
+                    format: uint64
+                    maximum: 2592000.0
+                    minimum: 300.0
+                    nullable: true
+                    type: integer
                 type: object
               image:
                 default: ghcr.io/suyori-project/core@sha256:ae64a8067f898e8342f189e5a0971dc9006b778b1eec2a1ab9bcc1a4f8197f90
@@ -488,6 +555,10 @@ spec:
                     nullable: true
                     type: integer
                 type: object
+              ops_auth_required:
+                description: When true, `OpsService` and `/metrics` require an authenticated session with `ops_read`.
+                nullable: true
+                type: boolean
               ops_port:
                 default: 9090
                 description: Isolated management and `/metrics` listener port (defaults to `9090`).
@@ -529,6 +600,28 @@ spec:
                     type: string
                 required:
                 - name
+                type: object
+              prewarm_threshold_percent:
+                description: Optional playback progress percentage (1..=100) triggering next-episode prewarm hints.
+                format: uint8
+                maximum: 100.0
+                minimum: 1.0
+                nullable: true
+                type: integer
+              profile_policy_overrides:
+                additionalProperties:
+                  description: Operator policy bindings replacing role defaults for a profile (`profile_policy_overrides.*`).
+                  properties:
+                    delivery_policy:
+                      description: Optional playback delivery policy identifier.
+                      nullable: true
+                      type: string
+                    ranking_profile:
+                      description: Optional release ranking profile identifier.
+                      nullable: true
+                      type: string
+                  type: object
+                description: Operator policy bindings keyed by profile UUID.
                 type: object
               public_port:
                 default: 8080
@@ -889,6 +982,123 @@ spec:
         required:
         - spec
         title: SuyoriPlugin
+        type: object
+    served: true
+    storage: true
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: suyoricatalogs.suyori.io
+spec:
+  group: suyori.io
+  names:
+    kind: SuyoriCatalog
+    plural: suyoricatalogs
+    shortNames:
+    - sct
+    singular: suyoricatalog
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.instance_ref
+      name: Instance
+      type: string
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: Auto-generated derived type for SuyoriCatalogSpec via `CustomResource`
+        properties:
+          spec:
+            description: Specification for declarative catalog definitions (`SuyoriCatalog`).
+            properties:
+              catalogs:
+                description: One or more catalog definitions matching Suyori v1 `CatalogBundle`.
+                items:
+                  description: Single catalog definition matching Suyori v1 `CatalogBundle.catalogs[]`.
+                  properties:
+                    cache_ttl_seconds:
+                      description: Fresh cache lifetime in seconds (>= 30; Core defaults to 1800).
+                      format: uint32
+                      minimum: 30.0
+                      nullable: true
+                      type: integer
+                    domain:
+                      description: Target media domain (`anime`, `show`, or `movie`).
+                      enum:
+                      - anime
+                      - show
+                      - movie
+                      type: string
+                    id:
+                      description: Stable catalog identifier (`^[a-z][a-z0-9_-]{1,62}$`).
+                      type: string
+                    source:
+                      description: Backing catalog source configuration.
+                      properties:
+                        filters:
+                          additionalProperties:
+                            type: string
+                          description: Optional static key-value filters forwarded to a `plugin_catalog` plugin.
+                          type: object
+                        min_seed_score:
+                          description: Optional minimum normalized seed score (0..=100) for `plugin_recommendation`.
+                          format: uint32
+                          maximum: 100.0
+                          minimum: 0.0
+                          nullable: true
+                          type: integer
+                        plugin_id:
+                          description: Registered plugin identifier for `plugin_catalog` or `plugin_recommendation` sources.
+                          type: string
+                        remote_catalog_id:
+                          description: Remote catalog identifier exposed by a `plugin_catalog` plugin.
+                          type: string
+                        seed_statuses:
+                          description: Optional library statuses used as recommendation seeds.
+                          items:
+                            enum:
+                            - watching
+                            - rewatching
+                            - completed
+                            type: string
+                          type: array
+                        type:
+                          description: Catalog source kind (`plugin_catalog`, `plugin_recommendation`, or `local_canonical`).
+                          enum:
+                          - plugin_catalog
+                          - plugin_recommendation
+                          - local_canonical
+                          type: string
+                      required:
+                      - type
+                      type: object
+                    stale_while_revalidate_seconds:
+                      description: Stale-while-revalidate window in seconds (>= 60; Core defaults to 86400).
+                      format: uint32
+                      minimum: 60.0
+                      nullable: true
+                      type: integer
+                    title:
+                      description: Display title rendered for this catalog.
+                      type: string
+                  required:
+                  - domain
+                  - id
+                  - source
+                  - title
+                  type: object
+                type: array
+              instance_ref:
+                description: Name of the target [`SuyoriInstance`] in the same namespace.
+                type: string
+            required:
+            - catalogs
+            - instance_ref
+            type: object
+        required:
+        - spec
+        title: SuyoriCatalog
         type: object
     served: true
     storage: true

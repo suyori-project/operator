@@ -1,7 +1,7 @@
 //! `suyori-operator` binary entrypoint.
 //!
 //! Supports two subcommands:
-//! - `suyori-operator crds`: prints all four `suyori.io/v1alpha1` Kubernetes CRD YAML manifests
+//! - `suyori-operator crds`: prints all five `suyori.io/v1alpha1` Kubernetes CRD YAML manifests
 //!   to stdout for offline inspection or GitOps installation.
 //! - `suyori-operator run [--namespace <ns>]`: connects to Kubernetes using in-cluster config or
 //!   kubeconfig and runs the Server-Side Apply controller loop with graceful shutdown.

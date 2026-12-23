@@ -1,6 +1,6 @@
 # Suyori Kubernetes Operator
 
-The operator runs [Suyori Core](https://github.com/suyori-project/core) in one Kubernetes namespace. It compiles four `suyori.io/v1alpha1` resources into [schema-validated YAML](https://github.com/suyori-project/contracts/tree/main/schemas/v1) and reconciles the Core workload.
+The operator runs [Suyori Core](https://github.com/suyori-project/core) in one Kubernetes namespace. It compiles five `suyori.io/v1alpha1` resources into [schema-validated YAML](https://github.com/suyori-project/contracts/tree/main/schemas/v1) and reconciles the Core workload.
 
 The API is **pre-alpha**. The [kind test](tests/kind/run.py) exercises the controller, Core and PostgreSQL on a single Kubernetes node. Plan separate testing for multi-node availability, network enforcement and production upgrades. See [issue #1](https://github.com/suyori-project/operator/issues/1) for the reconciliation audit.
 
@@ -53,6 +53,7 @@ kubectl --context "$CONTEXT" -n suyori get suyoriinstance/example
 A `SuyoriInstance` name must be a DNS label of at most 42 characters. Optional resources reference it by `spec.instance_ref` in the same namespace.
 
 - `SuyoriPlugin` registers an existing ConnectRPC plugin endpoint. Deploy plugin processes separately.
+- `SuyoriCatalog` defines catalogs for `catalogs.yaml`.
 - `SuyoriSmartView` defines views for `smart-views.yaml`.
 - `SuyoriShelfLayout` defines shelf layouts and profile override policy for `shelves.yaml`.
 

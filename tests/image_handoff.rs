@@ -34,7 +34,7 @@ fn resource() -> Value {
 fn assert_handoff(input: Value, expected: &str) {
     let instance: SuyoriInstance = serde_json::from_value(input).expect("valid instance");
     assert_eq!(instance.spec.image, expected);
-    let resources = compile_instance(&instance, &[], &[], &[]).expect("valid deployment");
+    let resources = compile_instance(&instance, &[], &[], &[], &[]).expect("valid deployment");
     let pod = resources.deployment.spec.template.spec.expect("pod spec");
     let core = pod
         .containers
@@ -78,7 +78,7 @@ fn supplied_image_is_preserved() {
 #[test]
 fn embedded_schema_checks_optional_prewarm_threshold() {
     let instance: SuyoriInstance = serde_json::from_value(resource()).expect("valid instance");
-    let resources = compile_instance(&instance, &[], &[], &[]).expect("valid deployment");
+    let resources = compile_instance(&instance, &[], &[], &[], &[]).expect("valid deployment");
     let mut server: Value = serde_norway::from_str(&resources.config_yaml).expect("server YAML");
     for (percent, valid) in [(0, false), (1, true), (85, true), (100, true), (101, false)] {
         server["prewarm_threshold_percent"] = json!(percent);
@@ -124,7 +124,7 @@ fn smart_view_builtins_match_the_contract_and_round_trip_through_the_config_map(
             "spec": {"instance_ref": "example", "views": [definition]}
         }))
         .expect("CRD must accept every contract builtin");
-        let resources = compile_instance(&instance, &[], &[view], &[]).expect("valid view");
+        let resources = compile_instance(&instance, &[], &[], &[view], &[]).expect("valid view");
         let data = resources.config_map.data.expect("ConfigMap data");
         let bundle: Value =
             serde_norway::from_str(&data["smart-views.yaml"]).expect("SmartView bundle");

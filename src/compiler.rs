@@ -8,7 +8,9 @@ mod network;
 mod presentation;
 mod validation;
 
-use crate::{OperatorError, SuyoriInstance, SuyoriPlugin, SuyoriShelfLayout, SuyoriSmartView};
+use crate::{
+    OperatorError, SuyoriCatalog, SuyoriInstance, SuyoriPlugin, SuyoriShelfLayout, SuyoriSmartView,
+};
 use config::compile_server_config;
 use deployment::build_deployment;
 use k8s_openapi::api::{
@@ -19,7 +21,7 @@ use k8s_openapi::api::{
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{ObjectMeta, OwnerReference};
 use kube::Resource;
 use network::{build_network_policy, build_ops_service, build_public_service};
-use presentation::{compile_shelf_layouts, compile_smart_views};
+use presentation::{compile_catalogs, compile_shelf_layouts, compile_smart_views};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use validation::validate_instance_basics;
@@ -40,6 +42,8 @@ pub const SECURITY_SECRET_MOUNT_PATH: &str = "/run/secrets/security";
 pub struct CompiledResources {
     /// Compiled and schema-validated `ServerConfig` YAML (`config.yaml`).
     pub config_yaml: String,
+    /// Optional compiled and schema-validated `CatalogBundle` YAML (`catalogs.yaml`).
+    pub catalogs_yaml: Option<String>,
     /// Optional compiled and schema-validated `SmartViewBundle` YAML (`smart-views.yaml`).
     pub smart_views_yaml: Option<String>,
     /// Optional compiled and schema-validated `ShelfBundle` YAML (`shelves.yaml`).
@@ -63,6 +67,7 @@ pub struct CompiledResources {
 pub fn compile_instance(
     instance: &SuyoriInstance,
     plugins: &[SuyoriPlugin],
+    catalogs: &[SuyoriCatalog],
     smart_views: &[SuyoriSmartView],
     shelf_layouts: &[SuyoriShelfLayout],
 ) -> Result<CompiledResources, OperatorError> {
@@ -90,6 +95,22 @@ pub fn compile_instance(
                 b.spec.plugin_id.as_str(),
                 b.metadata.name.as_deref().unwrap_or(""),
             ))
+    });
+
+    let mut matched_catalogs: Vec<&SuyoriCatalog> = catalogs
+        .iter()
+        .filter(|cat| {
+            cat.spec.instance_ref == instance_name
+                && cat.metadata.namespace == namespace
+                && cat.metadata.deletion_timestamp.is_none()
+        })
+        .collect();
+    matched_catalogs.sort_by(|a, b| {
+        a.metadata
+            .name
+            .as_deref()
+            .unwrap_or("")
+            .cmp(b.metadata.name.as_deref().unwrap_or(""))
     });
 
     let mut matched_smart_views: Vec<&SuyoriSmartView> = smart_views
@@ -124,18 +145,23 @@ pub fn compile_instance(
             .cmp(b.metadata.name.as_deref().unwrap_or(""))
     });
 
+    let catalogs_yaml = compile_catalogs(&matched_catalogs)?;
     let smart_views_yaml = compile_smart_views(&matched_smart_views)?;
     let shelves_yaml = compile_shelf_layouts(&matched_shelf_layouts)?;
 
     let config_yaml = compile_server_config(
         instance,
         &matched_plugins,
+        catalogs_yaml.is_some(),
         smart_views_yaml.is_some(),
         shelves_yaml.is_some(),
     )?;
 
     let mut cm_data = BTreeMap::new();
     cm_data.insert("config.yaml".to_owned(), config_yaml.clone());
+    if let Some(ref cat) = catalogs_yaml {
+        cm_data.insert("catalogs.yaml".to_owned(), cat.clone());
+    }
     if let Some(ref sv) = smart_views_yaml {
         cm_data.insert("smart-views.yaml".to_owned(), sv.clone());
     }
@@ -176,6 +202,7 @@ pub fn compile_instance(
 
     Ok(CompiledResources {
         config_yaml,
+        catalogs_yaml,
         smart_views_yaml,
         shelves_yaml,
         config_sha256,

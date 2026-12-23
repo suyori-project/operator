@@ -22,6 +22,10 @@ fn duplicate_identifier_diagnostics_omit_input_values() {
     for plugin in &mut plugins {
         plugin.spec.plugin_id = marker.into();
     }
+    let mut catalogs = sample_catalogs();
+    for catalog in &mut catalogs[0].spec.catalogs[..2] {
+        catalog.id = marker.into();
+    }
     let mut views = sample_smart_views();
     for view in &mut views[0].spec.views[..2] {
         view.id = marker.into();
@@ -31,9 +35,10 @@ fn duplicate_identifier_diagnostics_omit_input_values() {
         shelf.id = marker.into();
     }
     for result in [
-        compile_instance(&instance, &plugins, &[], &[]),
-        compile_instance(&instance, &[], &views, &[]),
-        compile_instance(&instance, &[], &[], &shelves),
+        compile_instance(&instance, &plugins, &[], &[], &[]),
+        compile_instance(&instance, &[], &catalogs, &[], &[]),
+        compile_instance(&instance, &[], &[], &views, &[]),
+        compile_instance(&instance, &[], &[], &[], &shelves),
     ] {
         let Err(error) = result else {
             panic!("accepted a duplicate identifier");
@@ -69,7 +74,7 @@ fn ha_mode_rejects_in_memory_backends_fail_fast() {
         instance.spec.ha_mode = true;
         mutate(&mut instance.spec.infrastructure);
 
-        let err = compile_instance(&instance, &[], &[], &[])
+        let err = compile_instance(&instance, &[], &[], &[], &[])
             .expect_err("ha_mode=true must reject in_memory backend");
         match err {
             OperatorError::HaTopologyViolation { violations } => {
@@ -93,7 +98,7 @@ fn ha_mode_rejects_in_memory_backends_fail_fast() {
     single_node.spec.infrastructure.presence_store.backend = InfraBackendKind::InMemory;
     single_node.spec.infrastructure.lease_coordinator.backend = InfraBackendKind::InMemory;
 
-    let compiled = compile_instance(&single_node, &[], &[], &[])
+    let compiled = compile_instance(&single_node, &[], &[], &[], &[])
         .expect("ha_mode=false should allow in_memory backends");
     validate_yaml_document(SchemaKind::ServerConfig, &compiled.config_yaml)
         .expect("single-node config.yaml must pass config.schema.json");
@@ -113,7 +118,7 @@ fn rejects_external_backends_without_endpoint_and_accepts_with_endpoint() {
         auth_file: None,
     };
 
-    let err = compile_instance(&missing_ep, &[], &[], &[])
+    let err = compile_instance(&missing_ep, &[], &[], &[], &[])
         .expect_err("external backends without endpoints must be rejected");
     assert!(matches!(err, OperatorError::HaTopologyViolation { .. }));
     let msg = err.to_string();
@@ -126,7 +131,7 @@ fn rejects_external_backends_without_endpoint_and_accepts_with_endpoint() {
     with_ep.spec.infrastructure.outbox_queue.endpoint =
         Some("nats://nats.suyori.svc:4222".to_owned());
 
-    let compiled = compile_instance(&with_ep, &[], &[], &[])
+    let compiled = compile_instance(&with_ep, &[], &[], &[], &[])
         .expect("external backends with endpoints should compile cleanly");
     validate_yaml_document(SchemaKind::ServerConfig, &compiled.config_yaml)
         .expect("config.yaml with valkey/nats endpoints must pass schema validation");
@@ -156,7 +161,7 @@ fn rejects_schema_semantic_and_port_violations() {
             config: None,
         },
     };
-    let err = compile_instance(&instance, &[bad_plugin], &[], &[])
+    let err = compile_instance(&instance, &[bad_plugin], &[], &[], &[])
         .expect_err("invalid plugin_id must fail JSON Schema validation");
     assert!(matches!(err, OperatorError::SchemaValidationFailed { .. }));
 
@@ -164,7 +169,7 @@ fn rejects_schema_semantic_and_port_violations() {
     let mut dup_plugins = sample_plugins();
     let dup = dup_plugins[0].clone();
     dup_plugins.push(dup);
-    let err = compile_instance(&instance, &dup_plugins, &[], &[])
+    let err = compile_instance(&instance, &dup_plugins, &[], &[], &[])
         .expect_err("duplicate plugin IDs must be rejected");
     assert!(matches!(err, OperatorError::HaTopologyViolation { .. }));
 
@@ -172,30 +177,38 @@ fn rejects_schema_semantic_and_port_violations() {
     let mut bad_ports = sample_ha_instance();
     bad_ports.spec.public_port = 8080;
     bad_ports.spec.ops_port = 8080;
-    let err = compile_instance(&bad_ports, &[], &[], &[])
+    let err = compile_instance(&bad_ports, &[], &[], &[], &[])
         .expect_err("colliding public and ops ports must be rejected");
     assert!(matches!(err, OperatorError::InvalidPorts { .. }));
 
     // 4. Secret key path traversal fails fast.
     let mut traversal = sample_ha_instance();
     traversal.spec.postgres_secret_ref.dsn_key = "../etc/shadow".to_owned();
-    let err = compile_instance(&traversal, &[], &[], &[])
+    let err = compile_instance(&traversal, &[], &[], &[], &[])
         .expect_err("secret key path traversal must be rejected");
     assert!(matches!(err, OperatorError::InvalidInstance(_)));
 
-    // 5. Duplicate smart view IDs fail fast.
+    // 5. Duplicate catalog IDs fail fast.
+    let mut dup_catalogs = sample_catalogs();
+    let cloned_catalog = dup_catalogs[0].spec.catalogs[0].clone();
+    dup_catalogs[0].spec.catalogs.push(cloned_catalog);
+    let err = compile_instance(&instance, &[], &dup_catalogs, &[], &[])
+        .expect_err("duplicate catalog IDs must be rejected");
+    assert!(matches!(err, OperatorError::HaTopologyViolation { .. }));
+
+    // 6. Duplicate smart view IDs fail fast.
     let mut dup_views = sample_smart_views();
     let cloned_view = dup_views[0].spec.views[0].clone();
     dup_views[0].spec.views.push(cloned_view);
-    let err = compile_instance(&instance, &[], &dup_views, &[])
+    let err = compile_instance(&instance, &[], &[], &dup_views, &[])
         .expect_err("duplicate SmartView IDs must be rejected");
     assert!(matches!(err, OperatorError::HaTopologyViolation { .. }));
 
-    // 6. Duplicate shelf placements fail fast.
+    // 7. Duplicate shelf placements fail fast.
     let mut dup_shelves = sample_shelf_layouts();
     let cloned_layout = dup_shelves[0].spec.layouts[0].clone();
     dup_shelves[0].spec.layouts.push(cloned_layout);
-    let err = compile_instance(&instance, &[], &[], &dup_shelves)
+    let err = compile_instance(&instance, &[], &[], &[], &dup_shelves)
         .expect_err("duplicate shelf placements must be rejected");
     assert!(matches!(err, OperatorError::HaTopologyViolation { .. }));
 }

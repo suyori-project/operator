@@ -25,7 +25,7 @@ use std::{
 
 use crate::monitoring::Monitor;
 use crate::{
-    OperatorError, SuyoriInstance, SuyoriPlugin, SuyoriShelfLayout, SuyoriSmartView,
+    OperatorError, SuyoriCatalog, SuyoriInstance, SuyoriPlugin, SuyoriShelfLayout, SuyoriSmartView,
     compile_instance,
 };
 pub use managed::apply_compiled_resources;
@@ -120,11 +120,22 @@ pub async fn reconcile(
     }
     let list = ListParams::default();
     let plugins = Api::<SuyoriPlugin>::namespaced(client.clone(), &namespace);
+    let catalogs = Api::<SuyoriCatalog>::namespaced(client.clone(), &namespace);
     let smart = Api::<SuyoriSmartView>::namespaced(client.clone(), &namespace);
     let shelves = Api::<SuyoriShelfLayout>::namespaced(client.clone(), &namespace);
-    let (plugins, smart, shelves) =
-        tokio::try_join!(plugins.list(&list), smart.list(&list), shelves.list(&list))?;
-    let compiled = match compile_instance(&instance, &plugins.items, &smart.items, &shelves.items) {
+    let (plugins, catalogs, smart, shelves) = tokio::try_join!(
+        plugins.list(&list),
+        catalogs.list(&list),
+        smart.list(&list),
+        shelves.list(&list)
+    )?;
+    let compiled = match compile_instance(
+        &instance,
+        &plugins.items,
+        &catalogs.items,
+        &smart.items,
+        &shelves.items,
+    ) {
         Ok(compiled) => compiled,
         Err(err) => {
             status::write(&instances, &instance, &status::invalid(&instance, &err)).await?;
@@ -215,6 +226,11 @@ pub(crate) async fn active(client: Client, namespace: String, monitor: Arc<Monit
             map_plugin_to_instance,
         )
         .watches(
+            Api::<SuyoriCatalog>::namespaced(client.clone(), &namespace),
+            wc.clone(),
+            map_catalog_to_instance,
+        )
+        .watches(
             Api::<SuyoriSmartView>::namespaced(client.clone(), &namespace),
             wc.clone(),
             map_smart_view_to_instance,
@@ -242,6 +258,15 @@ pub(crate) async fn active(client: Client, namespace: String, monitor: Arc<Monit
 fn map_plugin_to_instance(plugin: SuyoriPlugin) -> Option<ObjectRef<SuyoriInstance>> {
     let ns = plugin.namespace()?;
     let target = plugin.spec.instance_ref.trim();
+    if target.is_empty() {
+        return None;
+    }
+    Some(ObjectRef::new(target).within(&ns))
+}
+
+fn map_catalog_to_instance(catalog: SuyoriCatalog) -> Option<ObjectRef<SuyoriInstance>> {
+    let ns = catalog.namespace()?;
+    let target = catalog.spec.instance_ref.trim();
     if target.is_empty() {
         return None;
     }
